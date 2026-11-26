@@ -16,7 +16,7 @@ sealed unsafe class Bar {
     static Bar _it;
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
     const string HostClass = "tpfanBarHost", StripClass = "tpfanBarStrip";
-    const uint TimerLayout = 1, TimerData = 2;
+    const uint TimerLayout = 1, TimerData = 2, TimerProcs = 3;
 
     enum Kind { Mode, Cpu, Disk, Net, Ram, Power, Temp, Battery }   // Temp = temperature + fan, Battery = charge + rate
     /// Gap = space to the next item. Mode items are one per mode (a 3-way switch); Mode holds its name.
@@ -24,6 +24,7 @@ sealed unsafe class Bar {
     string _modeNames = "";   // the modes the switch was laid out for
 
     readonly Sensors _s = new Sensors();
+    readonly Procs _p = new Procs();   // top processes, sampled only while the mouse is over CPU, disk, RAM or network
     readonly Modes _modes = new Modes();
     readonly List<Item> _items = new List<Item>();
     IntPtr _host, _strip, _tip, _taskbar, _taskList;
@@ -70,7 +71,12 @@ sealed unsafe class Bar {
     [UnmanagedCallersOnly]
     static IntPtr HostProc(IntPtr h, uint msg, IntPtr w, IntPtr l) {
         try {
-            if (msg == WM_TIMER) { if ((uint)w == TimerLayout) _it.Layout(); else _it.Data(); return IntPtr.Zero; }
+            if (msg == WM_TIMER) {
+                if ((uint)w == TimerLayout) _it.Layout();
+                else if ((uint)w == TimerProcs) { KillTimer(h, (UIntPtr)TimerProcs); _it.SampleProcs(); }
+                else _it.Data();
+                return IntPtr.Zero;
+            }
             if (msg == _it?._taskbarCreated && msg != 0) { _it.Recreate(); return IntPtr.Zero; }
             if (msg == WM_DESTROY) { PostQuitMessage(0); return IntPtr.Zero; }
         } catch (Exception e) { Log(e); }
@@ -222,7 +228,13 @@ sealed unsafe class Bar {
 
     // ---- data and drawing ------------------------------------------------------------------------------------
 
+    bool ProcsWanted => _hover >= 0 && _hover < _items.Count && _items[_hover].Kind is Kind.Cpu or Kind.Ram or Kind.Net or Kind.Disk;
+
+    /// A process snapshot for the hovered tooltip, then the tooltip text again.
+    void SampleProcs() { if (!ProcsWanted) return; _p.Sample(); Tooltips(); }
+
     void Data() {
+        if (ProcsWanted) _p.Sample();
         _s.Read();
         _modes.Refresh();
         _light = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is int v && v == 1;
@@ -343,7 +355,13 @@ sealed unsafe class Bar {
             _tracking = TrackMouseEvent(ref t);
         }
         if (i == _hover) return;
-        _hover = i; Draw();
+        bool was = ProcsWanted;
+        _hover = i;
+        if (ProcsWanted && !was) {   // a baseline now, CPU shares 0.5 s later, then every second with Data()
+            _p.Reset(); _p.Sample(); Tooltips();
+            SetTimer(_host, (UIntPtr)TimerProcs, 500, IntPtr.Zero);
+        } else if (!ProcsWanted && was) _p.Reset();
+        Draw();
     }
 
     void Click(int i) {
@@ -411,10 +429,17 @@ sealed unsafe class Bar {
                        + (item.Mode == applied && _s.SmuError ? "\nSMU error: see the tpfan log" : "");
             }
             case Kind.Cpu:
-                return $"CPU {Pct(_s.CpuTotal)}" + (_s.CoreLoad.Length == 0 ? "" : "\nCores " + string.Join(" ", _s.CoreLoad.Select(c => c.ToString("0", Inv))) + " %") + "\nClick: Task Manager";
-            case Kind.Disk: return $"Disk active {Pct(_s.DiskActive)}\nRead {Bytes(_s.DiskRead)}, write {Bytes(_s.DiskWrite)}";
-            case Kind.Net: return $"Network{(_s.NetNames.Length > 0 ? $" ({_s.NetNames})" : "")}\nSend {NetLong(_s.SendBps)}\nReceive {NetLong(_s.RecvBps)}";
-            case Kind.Ram: return $"Memory {Pct(_s.RamPercent)} in use\n{Gb(_s.RamUsed)} of {Gb(_s.RamTotal)} GB\nCommitted {Gb(_s.CommitUsed)} of {Gb(_s.CommitLimit)} GB";
+                return $"CPU {Pct(_s.CpuTotal)}" + (_s.CoreLoad.Length == 0 ? "" : "\nCores " + string.Join(" ", _s.CoreLoad.Select(c => c.ToString("0", Inv))) + " %")
+                       + (!ProcsWanted ? "" : "\n\nTop processes (CPU)" + (!_p.CpuReady ? Rows(Array.Empty<Procs.Row>(), null, "measuring…") : Rows(_p.TopCpu, r => r.Value.ToString("0.0", Inv) + " %")))
+                       + "\nClick: Task Manager";
+            case Kind.Disk: return $"Disk active {Pct(_s.DiskActive)}\nRead {Bytes(_s.DiskRead)}, write {Bytes(_s.DiskWrite)}"
+                       + (!ProcsWanted ? "" : "\n\nTop processes (read / write; cached writes count as System)"
+                          + (_p.TopDisk == null ? Rows(Array.Empty<Procs.Row>(), null, "n/a: tpfan's io.txt is missing or old") : Rows(_p.TopDisk, r => $"{Bytes(r.Send)} / {Bytes(r.Recv)}")));
+            case Kind.Net: return $"Network{(_s.NetNames.Length > 0 ? $" ({_s.NetNames})" : "")}\nSend {NetLong(_s.SendBps)}\nReceive {NetLong(_s.RecvBps)}"
+                       + (!ProcsWanted ? "" : "\n\nTop processes (▲ send ▼ receive)"
+                          + (_p.TopNet == null ? Rows(Array.Empty<Procs.Row>(), null, "n/a: tpfan's io.txt is missing or old") : Rows(_p.TopNet, r => $"▲{NetLong(r.Send)} ▼{NetLong(r.Recv)}")));
+            case Kind.Ram: return $"Memory {Pct(_s.RamPercent)} in use\n{Gb(_s.RamUsed)} of {Gb(_s.RamTotal)} GB\nCommitted {Gb(_s.CommitUsed)} of {Gb(_s.CommitLimit)} GB"
+                       + (!ProcsWanted ? "" : "\n\nTop processes (private memory)" + Rows(_p.TopRam, r => r.Value >= 1L << 30 ? Gb(r.Value) + " GB" : (r.Value / (1 << 20)).ToString("0", Inv) + " MB"));
             case Kind.Power: return (double.IsNaN(_s.CpuW) ? "CPU power n/a" : $"CPU package power {_s.CpuW.ToString("0.0", Inv)} W") + "\n" + _s.Fan;
             case Kind.Temp:
                 return (double.IsNaN(_s.Tctl) ? "CPU temperature n/a" : $"CPU temperature (Tctl) {_s.Tctl.ToString("0.0", Inv)} °C")
@@ -441,6 +466,14 @@ sealed unsafe class Bar {
 
     /// Whole watts, capped at 99: "4", "28".
     static string Num(double v) => Math.Min(Math.Round(v, MidpointRounding.AwayFromZero), 99).ToString("0", Inv);
+    /// One line per process: value, then name (and how many processes share it). Always 6 lines (blank ones after
+    /// the last process, or after a note such as "none"), so the tooltip keeps its height as the list changes.
+    static string Rows(Procs.Row[] rows, Func<Procs.Row, string> value, string empty = "none") {
+        var lines = rows.Length == 0 ? new List<string> { "  " + empty } : rows.Select(r => $"  {value(r)}   {Procs.Label(r)}").ToList();
+        while (lines.Count < 6) lines.Add(" ");
+        return string.Concat(lines.Select(l => "\n" + l));
+    }
+
     static string Pct(double v) => double.IsNaN(v) ? "n/a" : v.ToString("0", Inv) + " %";
     static string Gb(double bytes) => (bytes / (1L << 30)).ToString("0.0", Inv);
     static string Bytes(double b) =>

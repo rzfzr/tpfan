@@ -180,6 +180,8 @@ sealed class Controller {
         using var amd = new AmdTemp();
         try { _smu = new Smu(); } catch (Exception e) { Log("SMU not available, modes only set Windows and the fan: " + e.Message); }
         try { _hold = new DutyHold(); } catch (Exception e) { Log("fan duty hold not available, a FanBoost Duty runs at full speed: " + e.Message); }
+        IoWatch io = null;   // per-process network and disk for tpfan-bar's tooltips
+        try { io = new IoWatch(_dir); } catch (Exception e) { Log("per-process network and disk not available: " + e.Message); }
         ReloadIfChanged();
         Log("start");
         PowerWatch.Start(OnPower, () => Kick(2));
@@ -203,6 +205,7 @@ sealed class Controller {
                 }
             }
         } finally {
+            io?.Dispose();
             _hold?.Dispose();   // stop holding the duty before handing the fan back
             try { ec.Write(Tp.FanCtl, 0x80); } catch { }
             _smu?.Dispose();

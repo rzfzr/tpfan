@@ -105,9 +105,19 @@ Elevated, with the service stopped (`Stop-Service tpfan`):
 | `tpfan i2ec <hex addr> [hex count] [file]` | read the ITE EC's own address space through I2EC (read only; e.g. `1800 40` = PWM block) |
 | `tpfan duty-test <hex duty> [s]` | at level 7, write the fan PWM duty (`0x1804`) once and watch it: the firmware steps it back to its rpm target within ~3 s (0x9E: 5100 rpm, back to 4200) |
 | `tpfan duty-hold <hex,hex,...> [s] [ms]` | hold each duty by rewriting it every 100 ms against the firmware: 0x88 = 4817, 0x9E = 5320, 0xB4 = 5775 rpm, ±15 rpm |
+| `tpfan etw-dump <provider guid> [s] [hex keywords]` | every event an ETW provider sends: count, payload size, first payload in hex, header process ids |
+| `tpfan io-test [s]` | the per-process network/disk counting alone, in its own session: events handled and its CPU time |
 
 `status.txt` is rewritten every second. Tctl comes from the CPU, so it is reported even while EC access is
 paused (display off, after wake, after an EC error); only the fan part then says `paused (...)`.
+
+`io.txt` is the per-process network and disk traffic of the last second, for tpfan-bar's tooltips: Windows has no
+per-process counters for either, so the service (SYSTEM) runs an ETW session, `tpfan-io`, with
+Microsoft-Windows-Kernel-Network (TCP/UDP send and receive, IPv4 and IPv6; the payload's process id) and
+Microsoft-Windows-Kernel-Disk (read and write; the header's process id, so writes from the file cache count as System,
+as in Task Manager). ETW filters the events by id, so the ~10× as many "copied on behalf of" network events never
+arrive. Lines: `n <pid> <send B/s> <receive B/s> <name>` and `d <pid> <read B/s> <write B/s> <name>`, top 12 each.
+No traffic, no events, no work.
 
 ## CPU modes
 
@@ -153,7 +163,12 @@ Left to right:
 | Battery | the charge in % (white, amber at 30 % and red at 15 % on battery), then a full-height arrow for the rate: up while charging, down while discharging, its colour the watts (discharging: yellow, orange at 18 W, red from 35 W; charging: green to cyan at 45 W); a grey dash when plugged in and not charging. One tooltip: charge, exact watts, time to full or empty | `GetSystemPowerStatus`, `CallNtPowerInformation(SystemBatteryState)` |
 
 Hover an item for the exact values (per-core loads, disk read/write speed, adapter names, memory and commit in GB,
-fan speed and step, long-load boost progress, time to full or empty). Click a meter for Task Manager, the temperature and fan for the tpfan log; right-click for Task Manager, the
+fan speed and step, long-load boost progress, time to full or empty). The CPU, disk, RAM and network tooltips also list
+the top 6 processes (CPU %, disk read / write, private memory, network send / receive), grouped by name as Task Manager
+groups an app ("Code (14)") and always 6 lines long so the tooltip doesn't change height. CPU and RAM come from one
+`NtQuerySystemInformation` process snapshot (about 8 ms of CPU for ~390 processes), taken only while the mouse is
+over one of those items: on entry, 0.5 s later (CPU shares need an interval) and then every second. Disk and network
+come from tpfan's `io.txt`. Click a meter for Task Manager, the temperature and fan for the tpfan log; right-click for Task Manager, the
 tpfan log, Exit. Everything is drawn in pixel fonts (7×14 digits, 5×11 for the network, 5×7 units), scaled by a whole number on larger
 taskbars, so it stays sharp.
 

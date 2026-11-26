@@ -58,6 +58,7 @@ static unsafe partial class Native {
     [LibraryImport("user32.dll")] public static partial IntPtr GetParent(IntPtr h);
     [LibraryImport("user32.dll")] public static partial uint GetDpiForWindow(IntPtr h);
     [LibraryImport("user32.dll")] public static partial UIntPtr SetTimer(IntPtr h, UIntPtr id, uint ms, IntPtr proc);
+    [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool KillTimer(IntPtr h, UIntPtr id);
     [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)] public static partial uint RegisterWindowMessage(string name);
     [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetCursorPos(out POINT p);
     [LibraryImport("user32.dll")] public static partial IntPtr CreatePopupMenu();

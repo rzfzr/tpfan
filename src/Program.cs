@@ -33,6 +33,19 @@ static class Program {
                 case "dither": return Dither(Convert.ToByte(a[1], 16), Convert.ToByte(a[2], 16), int.Parse(a[3]), a.Length > 4 ? int.Parse(a[4]) : 50, a.Length > 5 ? int.Parse(a[5]) : 30);
                 case "ec-sniff": return Sniff(a.Length > 1 ? int.Parse(a[1]) : 60);
                 case "sio": return Sio();
+                case "io-test": {   // IoWatch alone for s seconds: its CPU time and how many events it handled
+                    string tmp = Path.Combine(Path.GetTempPath(), "tpfan-io-test"); Directory.CreateDirectory(tmp);
+                    int secs = a.Length > 1 ? int.Parse(a[1]) : 20;
+                    var me = System.Diagnostics.Process.GetCurrentProcess();
+                    var w = new IoWatch(tmp, "tpfan-io-test");
+                    Thread.Sleep(1000); me.Refresh(); var cpu0 = me.TotalProcessorTime; long ev0 = w.Events;
+                    Thread.Sleep(secs * 1000); me.Refresh();
+                    double ms = (me.TotalProcessorTime - cpu0).TotalMilliseconds; long ev = w.Events - ev0;
+                    w.Dispose();
+                    Console.WriteLine($"{secs} s: {ev} events ({ev / (double)secs:F0}/s), CPU {ms:F0} ms = {ms / secs / 10:F2} % of one core, {(ev > 0 ? ms * 1000 / ev : 0):F1} µs per event; private {me.PrivateMemorySize64 / 1048576.0:F1} MB");
+                    return 0;
+                }
+                case "etw-dump": return EtwDump(new Guid(a[1]), a.Length > 2 ? int.Parse(a[2]) : 15, a.Length > 3 ? Convert.ToUInt64(a[3], 16) : 0);
                 case "duty-test": return DutyTest(Convert.ToByte(a[1], 16), a.Length > 2 ? int.Parse(a[2]) : 15);
                 case "duty-hold": return DutyHold(a[1].Split(',').Select(x => Convert.ToByte(x, 16)).ToArray(), a.Length > 2 ? int.Parse(a[2]) : 30, a.Length > 3 ? int.Parse(a[3]) : 100);
                 case "i2ec": return I2ec(Convert.ToUInt16(a[1], 16), a.Length > 2 ? Convert.ToInt32(a[2], 16) : 0x40, a.Length > 3 ? a[3] : null);
@@ -90,6 +103,31 @@ static class Program {
                 }
                 return 0;
             });
+        }
+        return 0;
+    }
+
+    /// Every event a provider sends for secs: count and payload length per event id, the first payload in hex, and
+    /// which header process ids they came with. For finding a provider's payload layout.
+    static unsafe int EtwDump(Guid provider, int secs, ulong keywords) {
+        var count = new long[65536]; var len = new int[65536]; var first = new string[65536];
+        var pids = new Dictionary<(ushort, uint), long>();
+        var s = new EtwSession("tpfan-etw-dump");
+        s.Enable(provider, keywords, 5, null, provider.ToString());
+        s.Start(rec => {
+            ushort id = EtwSession.Id(rec); int n = EtwSession.DataLength(rec); byte* d = EtwSession.Data(rec);
+            lock (pids) {
+                count[id]++; len[id] = n;
+                first[id] ??= n == 0 || d == null ? "" : Convert.ToHexString(new ReadOnlySpan<byte>(d, Math.Min(n, 64)));
+                var k = (id, EtwSession.HeaderPid(rec)); pids[k] = (pids.TryGetValue(k, out long v) ? v : 0) + 1;
+            }
+        });
+        Thread.Sleep(secs * 1000);
+        s.Dispose();
+        lock (pids) {
+            for (int i = 0; i < count.Length; i++)
+                if (count[i] > 0) Console.WriteLine($"event {i,5}: {count[i],8} events, {len[i]} bytes, first: {first[i]}");
+            foreach (var ((id, pid), n) in pids.OrderByDescending(kv => kv.Value).Take(15)) Console.WriteLine($"  event {id} header pid {pid}: {n}");
         }
         return 0;
     }
