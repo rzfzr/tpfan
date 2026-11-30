@@ -20,9 +20,10 @@ sealed class CpuMode {
     // Windows
     public string PowerMode { get; set; }         // "best-performance", "balanced", "best-efficiency" or null
     public int? MaxFreqMHz { get; set; }          // plugged-in frequency cap of the active plan, 0 = none, null = leave
-    // Fan: replaces Up/Down of the top step
+    // Fan: replaces Up/Down of the config's top step
     public double? FanUp { get; set; }
     public double? FanDown { get; set; }
+    public System.Collections.Generic.List<Step> FanSteps { get; set; }   // more steps above it, in this mode only
     public FanBoost FanBoost { get; set; }        // a faster fan above the top step, for long all-core loads only
 
     /// SMU (message, value) pairs, in the order UXTU sends them.
@@ -54,7 +55,7 @@ sealed class CpuMode {
     }
 }
 
-/// The fan above the top step (4200 rpm), only while the CPU has sat at its temperature limit for a while: a long
+/// The fan above the top step, only while the CPU has sat at its temperature limit for a while: a long
 /// build, or one core held at the limit, not a burst. Once on it stays on for a while, so the fan never jumps up for
 /// a few seconds and back, and it lasts as long as the CPU stays hot. Load and ExitLoad optionally add a CPU load
 /// condition (left out = temperature only).
@@ -79,8 +80,7 @@ sealed class FanBoost {
 
     public void Validate(string mode) {
         _ = Value;
-        if (DutyValue is byte d && (d < 0x60 || d > 0xD0 || Value < 3 || Value > 7))
-            throw new System.IO.InvalidDataException($"mode {mode}: FanBoost Duty must be 60..D0 (hex) with Ec a level 3..7");
+        Step.CheckDuty(DutyValue, Value, $"mode {mode}: FanBoost");
         if (Temp > 100 || ExitTemp >= Temp) throw new System.IO.InvalidDataException($"mode {mode}: FanBoost Temp at most 100, ExitTemp below it");
         if (Load > 100 || ExitLoad >= Load || (ExitLoad != null && Load == null)) throw new System.IO.InvalidDataException($"mode {mode}: FanBoost Load at most 100, ExitLoad below it and only with Load");
         if (AfterSec < 0 || MinSec < 0 || ExitSec < 0) throw new System.IO.InvalidDataException($"mode {mode}: FanBoost times can't be negative");

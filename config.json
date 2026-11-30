@@ -10,7 +10,9 @@
   "DownHoldSec": 25,     // must be cooler than Down for 25 s before stepping down
   "EmergencyTemp": 95,   // raw Tctl >= 95 for 5 s -> top step (capped at 97 in code)
   "EmergencySec": 5,
-  // Top step is 4200 rpm on purpose: only a mode's FanBoost goes above it. The mode's FanUp/FanDown replace its Up/Down.
+  // Top step is 4200 rpm on purpose: only a mode's FanSteps and FanBoost go above it. The mode's FanUp/FanDown replace
+  // its Up/Down. A step with "Duty" holds the PWM duty on top of level 7, for a speed between the EC's levels
+  // (9E = 5300 rpm).
   "Steps": [
     { "Ec": "80", "Up": 0,  "Down": 0,  "Note": "BIOS auto" },
     { "Ec": "7",  "Up": 85, "Down": 78, "Note": "4200 rpm" }
@@ -32,10 +34,10 @@
     { "Name": "Maximum", "TctlTemp": 99, "StapmLimit": 35, "FastLimit": 50, "SlowLimit": 35, "StapmTime": 20, "SlowTime": 45,
       "VrmCurrent": 40, "VrmMaxCurrent": 70, "VrmSocCurrent": 64, "VrmSocMaxCurrent": 70, "Boost": "max-performance",
       "PowerMode": "best-performance", "MaxFreqMHz": 0, "FanUp": 78, "FanDown": 70,
-      // Faster fan while the CPU stays at its limit: smoothed Tctl >= 97 for 30 s turns it on; it stays at least
-      // 120 s and goes back to 4200 rpm after 30 s below 90. "Duty" holds the PWM duty on top of level 7 for a speed
-      // between the EC's levels (9E = 5300 rpm); without it, "Ec": "40" is full speed (6300). Optional "Load"/"ExitLoad"
-      // (%) add a CPU load condition.
-      "FanBoost": { "Ec": "7", "Duty": "9E", "Note": "5300 rpm", "Temp": 97, "AfterSec": 30, "MinSec": 120, "ExitTemp": 90, "ExitSec": 30 } }
+      // A second step in this mode only: 5300 rpm from 95 °C, back to 4200 below 88, like any other step.
+      "FanSteps": [ { "Ec": "7", "Duty": "9E", "Up": 95, "Down": 88, "Note": "5300 rpm" } ],
+      // Full speed while the CPU stays at its limit: smoothed Tctl >= 97 for 30 s turns it on; it stays at least
+      // 120 s and ends after 30 s below 90. Optional "Load"/"ExitLoad" (%) add a CPU load condition.
+      "FanBoost": { "Ec": "40", "Note": "6300 rpm", "Temp": 97, "AfterSec": 30, "MinSec": 120, "ExitTemp": 90, "ExitSec": 30 } }
   ]
 }

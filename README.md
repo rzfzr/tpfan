@@ -1,7 +1,7 @@
 # tpfan
 
 Hybrid fan control for the **ThinkPad E14 Gen 5 (AMD, Ryzen 5 7530U)** on Windows, as a service.
-It keeps the BIOS fan curve for normal use and adds the one speed above it the BIOS never uses.
+It keeps the BIOS fan curve for normal use and adds faster speeds above it that the BIOS never uses.
 
 Written to replace TPFanControl, whose custom curves can't be made smooth on this machine.
 
@@ -26,10 +26,12 @@ register below `0x100` exposes the auto targets, so they can't be set directly.
 - **Normal range:** fan stays in BIOS auto (smooth, fine steps).
 - **Above it:** when the 6-second average of Tctl reaches 85 °C, the fan goes to 4200 rpm (level 7). It returns
   to BIOS auto after 25 s below 78 °C.
+- **More steps per mode:** a mode's `FanSteps` sit above that and behave like any other step. Maximum has one:
+  5300 rpm (a [held PWM duty](#in-between-speeds-duty)) from 95 °C, back to 4200 after 25 s below 88 °C.
 - **Emergency:** raw Tctl ≥ 95 °C for 5 s jumps to the top step.
-- **Long-load boost:** above 4200 rpm only in a mode with `FanBoost` (Maximum), and only while the CPU stays at its
-  limit; see [Long-load boost](#long-load-boost-fanboost). Otherwise full speed (6300 rpm) is never used:
-  it's far above anything the BIOS does.
+- **Long-load boost:** full speed (6300 rpm) only in a mode with `FanBoost` (Maximum), and only while the CPU stays
+  at its limit; see [Long-load boost](#long-load-boost-fanboost). Otherwise it is never used: it's far above anything
+  the BIOS does.
 - **Fail-safe:** service stop or shutdown and an implausible Tctl put the fan back in BIOS auto; display off
   and suspend do too (see below). A crash exits non-zero and the service restarts.
 
@@ -159,7 +161,7 @@ Left to right:
 | Network | ▲ send (blue) and ▼ receive (green) in Task Manager's units: whole Kbps, Mbps and Gbps with one decimal below 100 | `GetIfTable2`, hardware adapters only, so VPN tunnels aren't counted twice |
 | RAM | blue pie: memory in use | `GlobalMemoryStatusEx` |
 | CPU power, W | blue | Windows' RAPL performance counter `\Energy Meter(RAPL_Package0_PKG)\Power` |
-| CPU temperature and fan | Tctl in ° (white, yellow from 85, red from 95), then the fan in rpm (white on the BIOS curve, yellow while tpfan holds the 4200 rpm step, red while the long-load boost is on, grey when the reading is over 15 s old, i.e. tpfan has paused longer than its 5 s back-off after an EC error (display on, wake)). One tooltip. **Click: tpfan log** | tpfan's `status.txt`: `tctl=`, `rpm=` (read every 5 s) and `step=`; `--` when tpfan isn't running |
+| CPU temperature and fan | Tctl in ° (white, yellow from 85, red from 95), then the fan in rpm (white on the BIOS curve, yellow while tpfan holds a step above it, red while the long-load boost is on, grey when the reading is over 15 s old, i.e. tpfan has paused longer than its 5 s back-off after an EC error (display on, wake)). One tooltip. **Click: tpfan log** | tpfan's `status.txt`: `tctl=`, `rpm=` (read every 5 s) and `step=`; `--` when tpfan isn't running |
 | Battery | the charge in % (white, amber at 30 % and red at 15 % on battery), then a full-height arrow for the rate: up while charging, down while discharging, its colour the watts (discharging: yellow, orange at 18 W, red from 35 W; charging: green to cyan at 45 W); a grey dash when plugged in and not charging. One tooltip: charge, exact watts, time to full or empty | `GetSystemPowerStatus`, `CallNtPowerInformation(SystemBatteryState)` |
 
 Hover an item for the exact values (per-core loads, disk read/write speed, adapter names, memory and commit in GB,
@@ -200,27 +202,29 @@ powershell -ExecutionPolicy Bypass -File .\bar\install.ps1 -Uninstall
 
 A mode can have a `FanBoost`: a speed above the top step, for when the CPU stays at its temperature limit (a long
 build, or a core held at the limit by a long single-threaded job), never for bursts. The default config gives it to
-Maximum, at **5300 rpm**, a speed between the EC's own levels (see [In-between speeds](#in-between-speeds-duty)):
+Maximum, at full speed (**6300 rpm**), above that mode's 5300 rpm step:
 
 - **On** after the smoothed Tctl has been ≥ 97 °C for 30 s. Time below counts back down instead of resetting, so a
   short dip delays the boost without starting over.
 - **Stays on** at least 120 s, so it never comes on for a few seconds and goes away again.
-- **Off** (back to 4200 rpm) after 30 s, counted the same way, below 90 °C. With more cooling the CPU boosts higher
-  and stays at its limit (99 °C), so it lasts as long as the work does.
+- **Off** (back to the top step, then down as usual) after 30 s, counted the same way, below 90 °C. With more cooling
+  the CPU boosts higher and stays at its limit (99 °C), so it lasts as long as the work does.
 - Switching to a mode without `FanBoost` ends it at once; so do display off, suspend and sleep. The 5 s EC back-off
-  after a dropped read (about once a minute under load) keeps it, or the fan would swing down and back up.
+  after a dropped read (about once a minute under load) keeps it, and the step, or the fan would swing down and back
+  up.
 - Optional `Load` and `ExitLoad` (% of all threads busy, from `GetSystemTimes`) add a load condition: on only with
   the load ≥ `Load`, off also when it drops below `ExitLoad`. It was tried at 70/60 %: one thread held at 100 °C by
   Windows Update (23 % load) then got no boost, so the default config leaves them out.
 
 `status.txt` shows ` boost=<s>/30s load=<%>` while it builds up and ` boost=on` while it runs (the step is then
-one past the top, e.g. `step=2/2`); the log has `boost` and `unboost` lines. tpfan-bar draws the rpm red.
+one past the top, e.g. `step=3/3`); the log has `boost` and `unboost` lines. tpfan-bar draws the rpm red.
 
 ```jsonc
-"FanBoost": { "Ec": "7", "Duty": "9E", "Note": "5300 rpm", "Temp": 97, "AfterSec": 30, "MinSec": 120, "ExitTemp": 90, "ExitSec": 30 }
+"FanSteps": [ { "Ec": "7", "Duty": "9E", "Up": 95, "Down": 88, "Note": "5300 rpm" } ],
+"FanBoost": { "Ec": "40", "Note": "6300 rpm", "Temp": 97, "AfterSec": 30, "MinSec": 120, "ExitTemp": 90, "ExitSec": 30 }
 ```
 
-Without `Duty`, the boost is just the `0x2F` value in `Ec` (`"40"` = full speed, 6300 rpm).
+The boost is the `0x2F` value in `Ec` (`"40"` = full speed, 6300 rpm); it also takes a `Duty`, like a step.
 
 ### In-between speeds (Duty)
 
@@ -231,10 +235,12 @@ reached 5100 rpm, then was back at 4200 within 3 s). Rewritten every 100 ms, the
 2026-11-26, 30 s each): 0x88 = 4817 rpm, 0x9E = 5320, 0xB4 = 5775, all within ±15 rpm, the firmware never more than 3
 counts back, and no audible wobble.
 
-So a boost with `"Duty"` sets `0x2F` to its level (`"Ec"`, 3..7) and a background thread rewrites the duty every
-100 ms. Every write is checked first: the I2EC address must read back as `0x1804` and the duty must lie between
-level 7's (~0x6E) and the held one, so nothing is written if the EC is in another state. If the IT8227 isn't found,
-or the writes fail for a second, the boost runs at full speed instead (logged). If tpfan stops or crashes, the
+So a step or boost with `"Duty"` sets `0x2F` to its level (`"Ec"`, 3..7) and a background thread rewrites the duty
+every 100 ms, starting after the `0x2F` write: coming down from full speed, the firmware restarts the duty from about
+0x3A (measured 2026-11-28). Every write is checked first: the I2EC address must read back as `0x1804` and the duty
+must lie between 0x20 and the held one (or 0x90 if that is higher), so nothing is written if the EC is at a higher
+speed. If the IT8227 isn't found, or the writes fail for a second, a step stays at its level (4200 rpm) and a boost
+runs at full speed instead (logged). If tpfan stops or crashes, the
 firmware is back at its own 4200 rpm target within ~3 s. None of it uses the ACPI EC ports, so it can't collide
 with Windows' EC traffic. The EC refuses I2EC reads of its RAM (where its rpm targets are), so the targets
 themselves can't be changed this way.
@@ -263,6 +269,9 @@ No speed between 4200 and 6300 rpm was found (2026-11-26, under a full load):
   ]
 }
 ```
+
+A mode's `FanUp` / `FanDown` replace the last of these steps' `Up` / `Down`, and its `FanSteps` (same fields, plus an
+optional `Duty`) are added above it.
 
 Other ThinkPads use the same `0x2F` / `0x84` registers but different speed tables. Run `tpfan probe` first and
 build the steps from what it measures.

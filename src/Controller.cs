@@ -11,7 +11,17 @@ sealed class Step {
     public double Up { get; set; }        // enter this step when smoothed Tctl >= Up
     public double Down { get; set; }      // drop one step when smoothed Tctl < Down for DownHoldSec
     public string Note { get; set; }
+    // Optional PWM duty (hex, of FF) held on top of level Ec (3..7) through I2EC, for a speed between the EC's levels:
+    // 9E = 5300 rpm, 88 = 4800, B4 = 5800 (IT8227 only; see DutyHold). Unavailable or failing -> level Ec.
+    public string Duty { get; set; }
     internal byte Value => Convert.ToByte(Ec, 16);
+    internal byte? DutyValue => Duty == null ? null : Convert.ToByte(Duty, 16);
+    internal Step Copy() => (Step)MemberwiseClone();
+
+    internal static void CheckDuty(byte? duty, byte ec, string where) {
+        if (duty is byte d && (d < 0x60 || d > 0xD0 || ec < 3 || ec > 7))
+            throw new InvalidDataException($"{where}: Duty must be 60..D0 (hex) with Ec a level 3..7");
+    }
 }
 
 sealed class Config {
@@ -30,10 +40,13 @@ sealed class Config {
 
     public CpuMode CurrentMode => Modes.Find(m => string.Equals(m.Name, Mode, StringComparison.OrdinalIgnoreCase));
 
-    /// The steps with the current mode's FanUp/FanDown on the top step.
-    public List<Step> EffectiveSteps() {
-        var steps = Steps.ConvertAll(s => new Step { Ec = s.Ec, Up = s.Up, Down = s.Down, Note = s.Note });
-        if (CurrentMode?.FanUp is double up) { steps[^1].Up = up; steps[^1].Down = CurrentMode.FanDown.Value; }
+    /// The steps in force: Steps with the mode's FanUp/FanDown on the top one, then the mode's FanSteps above it.
+    public List<Step> EffectiveSteps() => StepsFor(CurrentMode);
+
+    List<Step> StepsFor(CpuMode mode) {
+        var steps = Steps.ConvertAll(s => s.Copy());
+        if (mode?.FanUp is double up) { steps[^1].Up = up; steps[^1].Down = mode.FanDown.Value; }
+        if (mode?.FanSteps != null) steps.AddRange(mode.FanSteps);
         return steps;
     }
 
@@ -41,13 +54,18 @@ sealed class Config {
         var opts = new JsonSerializerOptions { PropertyNameCaseInsensitive = true, ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
         var c = JsonSerializer.Deserialize<Config>(File.ReadAllText(path), opts);
         if (c.Steps.Count < 2) throw new InvalidDataException("need at least 2 steps");
-        foreach (var s in c.Steps) _ = s.Value;
         foreach (var m in c.Modes) m.Validate();
         if (c.Modes.Count > 0 && c.CurrentMode == null) throw new InvalidDataException($"Mode \"{c.Mode}\" is not one of the Modes");
-        var steps = c.EffectiveSteps();
-        for (int i = 1; i < steps.Count; i++)
-            if (steps[i].Up <= steps[i - 1].Up || steps[i].Down >= steps[i].Up)
-                throw new InvalidDataException($"step {i}: Up must increase and Down must be below Up");
+        // every mode's steps, so a bad one is reported when saved and not when the mode is first picked
+        foreach (var m in c.Modes.Count > 0 ? c.Modes : new List<CpuMode> { null }) {
+            var steps = c.StepsFor(m);
+            string of = m == null ? "" : $"mode {m.Name}: ";
+            for (int i = 0; i < steps.Count; i++) {
+                Step.CheckDuty(steps[i].DutyValue, steps[i].Value, $"{of}step {i}");
+                if (i > 0 && (steps[i].Up <= steps[i - 1].Up || steps[i].Down >= steps[i].Up))
+                    throw new InvalidDataException($"{of}step {i}: Up must increase and Down must be below Up");
+            }
+        }
         if (c.PollMs < 100 || c.SmoothSec <= 0 || c.ReapplySec < 5) throw new InvalidDataException("PollMs >= 100, SmoothSec > 0, ReapplySec >= 5");
         return c;
     }
@@ -62,31 +80,28 @@ sealed class Controller {
     DateTime _belowSince = DateTime.MaxValue, _hotSince = DateTime.MaxValue;
     volatile bool _stop;
 
-    // FanBoost (the mode's speed above the top step, for long all-core loads)
+    // FanBoost (the mode's speed above the top step, for long all-core loads), and the duty hold for steps and boost
     readonly CpuLoad _cpu = new CpuLoad();
     double _load = double.NaN;            // CPU load %, smoothed like Tctl
     bool _boost;
     double _boostCredit;                  // seconds towards turning it on (or, while on, off); time against counts down
     DateTime _boostSince;
     DutyHold _hold;                       // null when the EC isn't an IT8227 (or LpcIO can't load)
-    bool _holdFailed;                     // the duty hold failed during this boost: full speed instead
+    bool _holdFailed;                     // the duty hold failed: the fallback speed until a speed without Duty
 
     /// Forget the fan state, so the next cycle starts again from the current readings. An EC pause (the 5 s back-off
-    /// after a dropped read, about once a minute under load) keeps the boost: dropping it there would swing the fan
-    /// down and back up. Display off, suspend and sleep end it.
-    void ResetFan(bool keepBoost = false) {
-        _idx = -1; _ema = double.NaN;
-        if (!keepBoost) { _load = double.NaN; _boost = false; _boostCredit = 0; _holdFailed = false; _hold?.Hold(null); }
+    /// after a dropped read, about once a minute under load) keeps the step and the boost: dropping them there would
+    /// swing the fan down and back up. Display off, suspend and sleep end them.
+    void ResetFan(bool keepStep = false) {
+        _ema = double.NaN;
+        if (!keepStep) { _idx = -1; _load = double.NaN; _boost = false; _boostCredit = 0; _holdFailed = false; _hold?.Hold(null); }
     }
 
-    /// The 0x2F value for the boost, and the duty hold that goes with it: Duty on top of level Ec through DutyHold,
-    /// or full speed when the boost has no Duty, the hold isn't available or it failed.
-    byte BoostValue(FanBoost fb) {
-        if (fb.DutyValue is not byte duty) { _hold?.Hold(null); return fb.Value; }
-        if (_hold != null && !_holdFailed && _hold.Error is string err) { _holdFailed = true; Log($"duty hold failed ({err}): boost at full speed"); }
-        if (_hold == null || _holdFailed) { _hold?.Hold(null); return 0x40; }
-        _hold.Hold(duty);
-        return fb.Value;
+    /// The 0x2F value for a step or the boost: ec, or fallback when it needs a duty hold that isn't available or failed.
+    byte FanValue(byte ec, byte? duty, byte fallback) {
+        if (duty == null) return ec;
+        if (_hold != null && !_holdFailed && _hold.Error is string err) { _holdFailed = true; Log($"duty hold failed ({err}): fan at 0x{fallback:X2} without it"); }
+        return _hold == null || _holdFailed ? fallback : ec;
     }
 
     /// Turns FanBoost on or off; returns the log reason, or null when nothing changed.
@@ -229,7 +244,7 @@ sealed class Controller {
             }
             ResetFan(); Status(now, TctlOrNaN(amd), "paused (display off)"); return false;
         }
-        if (now.Ticks < Interlocked.Read(ref _quietUntil)) { ResetFan(keepBoost: true); Status(now, TctlOrNaN(amd), "paused (EC quiet)"); return false; }
+        if (now.Ticks < Interlocked.Read(ref _quietUntil)) { ResetFan(keepStep: true); Status(now, TctlOrNaN(amd), "paused (EC quiet)"); return false; }
 
         double t = amd.Tctl();
         if (t < 20 || t > 115) {   // implausible reading: let the BIOS drive the fan
@@ -261,8 +276,12 @@ sealed class Controller {
             if ((now - _belowSince).TotalSeconds >= _cfg.DownHoldSec) { _idx--; why = "down"; _belowSince = DateTime.MaxValue; }
         }
 
-        if (!_boost) { _hold?.Hold(null); _holdFailed = false; }
-        byte want = _boost ? BoostValue(fb) : steps[_idx].Value;
+        // A boost whose Duty can't be held runs at full speed, a step stays at its level.
+        byte? duty = _boost ? fb.DutyValue : steps[_idx].DutyValue;
+        byte want = _boost ? FanValue(fb.Value, duty, 0x40) : FanValue(steps[_idx].Value, duty, steps[_idx].Value);
+        bool holding = duty != null && _hold != null && !_holdFailed;
+        if (!holding) _hold?.Hold(null);
+        if (duty == null) _holdFailed = false;
         if (_applied != want) {
             ec.Write(Tp.FanCtl, want); _applied = want; _lastVerify = now; _oddCount = 0;
             if (why == null) why = "apply";
@@ -280,13 +299,16 @@ sealed class Controller {
                 }
             }
         }
+        // Only after 0x2F is written: coming down from full speed, the hold's writes are refused until the EC left it.
+        if (holding) _hold.Hold(duty);
         // With FanBoost, the boost counts as one more step after the top one.
         int shown = _boost ? steps.Count : _idx, top = steps.Count - (fb == null ? 1 : 0);
-        if (why != null) Log($"{why,-9} step={shown} ec=0x{want:X2} tctl={t:F1} ema={_ema:F1} load={_load:F0}");
+        if (why != null) Log($"{why,-9} step={shown} ec=0x{want:X2}{(holding ? $" duty=0x{duty:X2}" : "")} tctl={t:F1} ema={_ema:F1} load={_load:F0}");
 
         if ((now - _lastRpm).TotalSeconds >= _cfg.VerifySec) { _lastRpm = now; _rpm = Tp.Rpm(ec); }
         string boost = fb == null ? "" : _boost ? $" boost=on load={_load:F0}" : $" boost={_boostCredit:F0}/{fb.AfterSec:F0}s load={_load:F0}";
-        Status(now, t, $"step={shown}/{top} ({(!_boost ? steps[_idx].Note : fb.DutyValue != null && want == 0x40 ? "full speed, duty hold off" : fb.Note)}) ec=0x{want:X2} rpm={_rpm}{boost}");
+        string note = duty != null && !holding ? (_boost ? "full speed, duty hold off" : "duty hold off") : _boost ? fb.Note : steps[_idx].Note;
+        Status(now, t, $"step={shown}/{top} ({note}) ec=0x{want:X2} rpm={_rpm}{boost}");
         return true;
     }
 

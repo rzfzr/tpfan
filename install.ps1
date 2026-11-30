@@ -28,7 +28,7 @@ icacls "$data\config.json" /grant '*S-1-5-32-545:M' | Out-Null
 if (-not (Get-Service tpfan -ErrorAction SilentlyContinue)) {
     New-Service -Name tpfan -BinaryPathName "`"$dest\tpfan.exe`" service" -StartupType Automatic -DependsOn PawnIO `
         -DisplayName 'tpfan (ThinkPad fan control)' `
-        -Description "Hybrid fan control: BIOS auto in the normal range, 4200 rpm above it. Config: $data\config.json" | Out-Null
+        -Description "Hybrid fan control: BIOS auto in the normal range, faster steps above it. Config: $data\config.json" | Out-Null
 } else {
     sc.exe config tpfan depend= PawnIO | Out-Null
 }

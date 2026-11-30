@@ -18,8 +18,8 @@ sealed unsafe partial class Sensors {
     public int Percent = -1;
     public string Fan = "";
     public int Rpm = -1;          // last fan speed tpfan read (it reads it every 5 s; not while paused)
-    public bool FanForced;        // tpfan holds a step above BIOS auto (the 4200 rpm step)
-    public bool FanBoost;         // the mode's FanBoost is on (the speed above 4200 rpm, long all-core loads)
+    public bool FanForced;        // tpfan holds a step above BIOS auto
+    public bool FanBoost;         // the mode's FanBoost is on (the speed above the top step, long all-core loads)
     public string BoostTip = "";  // FanBoost progress for the tooltip, "" when the mode has none
     public bool FanPaused;        // tpfan isn't touching the EC right now (display off, after wake, error back-off)
     DateTime _rpmAt;              // when a status line last carried a fan reading
@@ -192,6 +192,9 @@ sealed class Modes {
                 string cap = m.TryGetProperty("MaxFreqMHz", out var f) && f.ValueKind == System.Text.Json.JsonValueKind.Number
                     ? (f.GetInt32() == 0 ? "no frequency cap" : $"{f.GetInt32() / 1000.0:0.0} GHz cap") : "";
                 string fan = N("FanUp") > 0 ? $", fan 4200 rpm from {N("FanUp"):0} °C" : "";
+                if (m.TryGetProperty("FanSteps", out var steps) && steps.ValueKind == System.Text.Json.JsonValueKind.Array)
+                    foreach (var s in steps.EnumerateArray())
+                        if (s.TryGetProperty("Note", out var note) && s.TryGetProperty("Up", out var up)) fan += $", {note.GetString()} from {up.GetDouble():0} °C";
                 All.Add((m.GetProperty("Name").GetString(),
                          $"{N("TctlTemp"):0} °C, {N("StapmLimit"):0}/{N("SlowLimit"):0}/{N("FastLimit"):0} W\n{cap}{fan}"));
             }
