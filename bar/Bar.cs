@@ -30,7 +30,7 @@ sealed unsafe class Bar {
     IntPtr _host, _strip, _tip, _taskbar, _taskList;
     uint _taskbarCreated;
     int _dpi, _scale = 1, _w, _h, _hover = -1, _posX = int.MinValue, _posY, _cores;
-    bool _light, _tracking, _shrunk;
+    bool _light, _tracking, _shrunk, _creating;
     Canvas _canvas;
     IntPtr _memDc, _dib, _bits;
 
@@ -107,7 +107,26 @@ sealed unsafe class Bar {
         Recreate();
     }
 
+    /// Creating or destroying a child of Explorer's window waits on Explorer, and messages sent to us meanwhile
+    /// (TaskbarCreated after a resolution or scaling change) are handled during that wait. A nested call would create
+    /// a second strip that nobody tracks, so it is ignored; Layout() catches up if the taskbar changed meanwhile.
     void Recreate() {
+        if (_creating) return;
+        _creating = true;
+        try { CreateStrip(); } finally { _creating = false; }
+    }
+
+    /// Destroys any strip on the taskbar other than the current one: a leftover would stay there, frozen.
+    void DestroyStrays() {
+        IntPtr next = FindWindowEx(_taskbar, IntPtr.Zero, StripClass, null);
+        while (next != IntPtr.Zero) {
+            IntPtr h = next;
+            next = FindWindowEx(_taskbar, h, StripClass, null);
+            if (h != _strip) DestroyWindow(h);
+        }
+    }
+
+    void CreateStrip() {
         if (_strip != IntPtr.Zero && IsWindow(_strip)) DestroyWindow(_strip);
         if (_tip != IntPtr.Zero) { DestroyWindow(_tip); _tip = IntPtr.Zero; }
         _strip = IntPtr.Zero; _posX = int.MinValue; _dpi = 0; _shrunk = false;
@@ -127,6 +146,7 @@ sealed unsafe class Bar {
     void Layout() {
         EnsureStrip();
         if (_strip == IntPtr.Zero) return;
+        if (!_creating) DestroyStrays();
         IntPtr tray = FindWindowEx(_taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
         if (tray == IntPtr.Zero || !GetWindowRect(_taskbar, out var tb) || !GetWindowRect(tray, out var tr)) return;
         if (tb.Height > tb.Width) return;   // vertical taskbar: not supported
