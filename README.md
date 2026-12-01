@@ -163,6 +163,17 @@ Left to right:
 | CPU power, W | blue | Windows' RAPL performance counter `\Energy Meter(RAPL_Package0_PKG)\Power` |
 | CPU temperature and fan | Tctl in ° (white, yellow from 85, red from 95), then the fan in rpm (white on the BIOS curve, yellow while tpfan holds a step above it, red while the long-load boost is on, grey when the reading is over 15 s old, i.e. tpfan has paused longer than its 5 s back-off after an EC error (display on, wake)). One tooltip. **Click: tpfan log** | tpfan's `status.txt`: `tctl=`, `rpm=` (read every 5 s) and `step=`; `--` when tpfan isn't running |
 | Battery | the charge in % (white, amber at 30 % and red at 15 % on battery), then a full-height arrow for the rate: up while charging, down while discharging, its colour the watts (discharging: yellow, orange at 18 W, red from 35 W; charging: green to cyan at 45 W); a grey dash when plugged in and not charging. One tooltip: charge, exact watts, time to full or empty | `GetSystemPowerStatus`, `CallNtPowerInformation(SystemBatteryState)` |
+| Charge limit | a small upright battery: white outline filled to the top = no limit (charges to 100 %); green, filled up to a bar sticking out on both sides = limit on; grey while reading or setting, red when it can't (the tooltip says why). **Click: off ↔ 88–94 %** (charge when below 88 %, stop at 94 %) | the Lenovo PM Service, see below |
+
+The charge limit is the ThinkPad charge threshold that Lenovo Vantage sets, set the same way: Vantage asks the **Lenovo PM
+Service** (`IBMPMSVC`, from the ThinkPad power-management driver, not from Vantage) over RPC through Lenovo's
+`PowerRpcClient.dll`, and the service hands it to the EC, which keeps it across reboots. tpfan-bar loads that DLL
+(`ClientInitialize`, then `ClientGetChargeThreshold` / `ClientSetChargeThreshold(slot 1, start, stop)`, cdecl, 1-byte
+bools; signatures from Vantage's .NET wrapper `Lenovo.Vantage.PowerRpcClient.dll`). Off is `(0, 0)`, as Vantage's own
+UI does it: the EC keeps the last values but reports the threshold disabled; `(0, 100)` would not do, as a start of 0
+keeps the old start. The calls run on a pool thread, and the value is re-read once a minute in case Vantage changed it.
+`bar\install.ps1` copies the DLL from Vantage's add-ins (`%ProgramData%\Lenovo\Vantage\Addins\*\*\x64\`, it isn't in the
+repo); without that copy the bar looks for it there. It works from an unsigned process and without admin.
 
 Hover an item for the exact values (per-core loads, disk read/write speed, adapter names, memory and commit in GB,
 fan speed and step, long-load boost progress, time to full or empty). The CPU, disk, RAM and network tooltips also list

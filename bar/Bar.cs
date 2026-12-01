@@ -17,8 +17,10 @@ sealed unsafe class Bar {
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
     const string HostClass = "tpfanBarHost", StripClass = "tpfanBarStrip";
     const uint TimerLayout = 1, TimerData = 2, TimerProcs = 3;
+    const uint WmChargeDone = 0x8001;   // WM_APP + 1: a charge-threshold call finished (posted from its pool thread)
 
-    enum Kind { Mode, Cpu, Disk, Net, Ram, Power, Temp, Battery }   // Temp = temperature + fan, Battery = charge + rate
+    // Temp = temperature + fan, Battery = charge + rate, Charge = the charge-limit toggle
+    enum Kind { Mode, Cpu, Disk, Net, Ram, Power, Temp, Battery, Charge }
     /// Gap = space to the next item. Mode items are one per mode (a 3-way switch); Mode holds its name.
     sealed class Item { public Kind Kind; public int X, W, Gap; public string Mode, Tip = ""; }
     string _modeNames = "";   // the modes the switch was laid out for
@@ -26,6 +28,7 @@ sealed unsafe class Bar {
     readonly Sensors _s = new Sensors();
     readonly Procs _p = new Procs();   // top processes, sampled only while the mouse is over CPU, disk, RAM or network
     readonly Modes _modes = new Modes();
+    readonly Charge _charge;
     readonly List<Item> _items = new List<Item>();
     IntPtr _host, _strip, _tip, _taskbar, _taskList;
     uint _taskbarCreated;
@@ -33,6 +36,8 @@ sealed unsafe class Bar {
     bool _light, _tracking, _shrunk, _creating;
     Canvas _canvas;
     IntPtr _memDc, _dib, _bits;
+
+    Bar() { _charge = new Charge(() => PostMessage(_host, WmChargeDone, IntPtr.Zero, IntPtr.Zero)); }
 
     public static int Run() {
         _it = new Bar();
@@ -77,6 +82,7 @@ sealed unsafe class Bar {
                 else _it.Data();
                 return IntPtr.Zero;
             }
+            if (msg == WmChargeDone) { _it.Tooltips(); _it.Draw(); return IntPtr.Zero; }
             if (msg == _it?._taskbarCreated && msg != 0) { _it.Recreate(); return IntPtr.Zero; }
             if (msg == WM_DESTROY) { PostQuitMessage(0); return IntPtr.Zero; }
         } catch (Exception e) { Log(e); }
@@ -205,6 +211,7 @@ sealed unsafe class Bar {
             (Kind.Power, NumBox("88") + unitGap + small),
             (Kind.Temp, TempW + S(8) + NumBox("8888") + unitGap + S(PixelFont.Small.Width("rpm"))),   // temperature + fan
             (Kind.Battery, NumBox("100") + unitGap + S(PixelFont.Small.Width("%")) + S(5) + ArrowW),   // charge + rate arrow
+            (Kind.Charge, ChargeW),   // charge-limit toggle
         };
         _items.Clear();
         int x = S(6);
@@ -257,6 +264,7 @@ sealed unsafe class Bar {
         if (ProcsWanted) _p.Sample();
         _s.Read();
         _modes.Refresh();
+        _charge.Refresh();   // at most once a minute (it goes through the EC)
         _light = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is int v && v == 1;
         if (_strip == IntPtr.Zero) return;
         string names = _modes.All.Count > 0 ? string.Join(",", _modes.All.Select(m => m.Name)) : "";
@@ -318,9 +326,34 @@ sealed unsafe class Bar {
                     RateArrow(x + it.W - ArrowW);
                     break;
                 }
+                case Kind.Charge: ChargeIcon(x); break;
             }
         }
         Present();
+    }
+
+    int ChargeW => S(13);   // a 9-wide battery, with the limit line 2 wider on each side
+
+    /// The charge limit: a small upright battery. Off: white outline, dim fill to the top (charges to 100 %).
+    /// On: green, filled up to a bar that sticks out on both sides (the stop level; placed for legibility, not to
+    /// scale). Grey while reading or setting, red when it can't be read or set.
+    void ChargeIcon(int x) {
+        var c = _canvas; bool l = _light;
+        var st = _charge.Now;
+        int t = _scale, h = Math.Min(S(20), _h - S(4)), y = (_h - h) / 2;
+        int bw = S(9), nubW = S(3), nubH = S(2), bx = x + S(2), by = y + nubH, bh = h - nubH;
+        var color = st == Charge.State.On ? Palette.Green(l) : st == Charge.State.Off ? Palette.Text(l)
+                  : st == Charge.State.Error ? Palette.Red(l) : Palette.Grey(l);
+        c.Fill(bx + (bw - nubW) / 2, y, nubW, nubH, color);
+        c.Fill(bx, by, bw, t, color); c.Fill(bx, by + bh - t, bw, t, color);
+        c.Fill(bx, by, t, bh, color); c.Fill(bx + bw - t, by, t, bh, color);
+        int ix = bx + 2 * t, iw = bw - 4 * t, iy = by + 2 * t, ib = by + bh - 2 * t;   // inside, 1 px from the outline
+        if (st == Charge.State.Off) c.Fill(ix, iy, iw, ib - iy, Palette.Dim(l));
+        else if (st == Charge.State.On) {
+            int ly = by + bh / 3;
+            c.Fill(x, ly, ChargeW, 2 * t, color);
+            c.Fill(ix, ly + 3 * t, iw, ib - (ly + 3 * t), color);
+        }
     }
 
     /// One network line: arrow, number (5x11, right-aligned), unit (5x7 on the number's baseline).
@@ -394,6 +427,8 @@ sealed unsafe class Bar {
             ShellExecute(IntPtr.Zero, "open", "taskmgr.exe", null, null, 1);
         } else if (_items[i].Kind == Kind.Temp) {
             ShellExecute(IntPtr.Zero, "open", Path.Combine(Sensors.TpfanDir, "tpfan.log"), null, null, 1);
+        } else if (_items[i].Kind == Kind.Charge) {
+            _charge.Click(); Tooltips(); Draw();
         }
     }
 
@@ -468,6 +503,13 @@ sealed unsafe class Bar {
                        + (_s.RpmStale || _s.BoostTip == "" ? "" : "\n" + _s.BoostTip)
                        + "\nClick: tpfan log";
             case Kind.Battery: return BatteryTip();
+            case Kind.Charge: return _charge.Now switch {
+                Charge.State.On => $"Charge limit on: charges when below {_charge.CurStart} %, stops at {_charge.CurStop} %\nClick: no limit (charge to 100 %)",
+                Charge.State.Off => $"Charge limit off: charges to 100 %\nClick: keep it between {Charge.Start} and {Charge.Stop} %",
+                Charge.State.Busy => "Charge limit: setting…",
+                Charge.State.Error => $"Charge limit n/a: {_charge.Error}\nClick: try again",
+                _ => "Charge limit: reading…",
+            };
         }
         return "";
     }
@@ -511,7 +553,7 @@ sealed unsafe class Bar {
 
     static string Dur(double h) { int m = (int)Math.Round(h * 60); return m >= 60 ? $"{m / 60} h {m % 60:00} min" : $"{m} min"; }
 
-    static void Log(Exception e) {
+    internal static void Log(Exception e) {
         try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "tpfan-bar.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {e}\n"); } catch { }
     }
 }

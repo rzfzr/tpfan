@@ -73,6 +73,7 @@ static unsafe partial class Native {
     [LibraryImport("user32.dll")] public static partial int ReleaseDC(IntPtr h, IntPtr dc);
     [LibraryImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool TrackMouseEvent(ref TRACKMOUSEEVENT e);
     [LibraryImport("user32.dll", EntryPoint = "SendMessageW")] public static partial IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [LibraryImport("user32.dll", EntryPoint = "PostMessageW")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [LibraryImport("user32.dll", EntryPoint = "LoadCursorW")] public static partial IntPtr LoadCursor(IntPtr inst, IntPtr id);
 
     [LibraryImport("gdi32.dll")] public static partial IntPtr CreateCompatibleDC(IntPtr dc);

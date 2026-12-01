@@ -24,6 +24,12 @@ if ($Uninstall) {
 $props = if ($Aot) { @('-p:PublishAot=true', '-r', 'win-x64') } else { @() }
 dotnet publish $PSScriptRoot -c Release -o $dest --nologo -v quiet @props
 if ($LASTEXITCODE) { throw "dotnet publish exit $LASTEXITCODE" }
+# The charge-limit toggle talks to the Lenovo PM Service with Lenovo's own RPC client, taken from Vantage's add-ins
+# (Lenovo's file, so not in the repo). Without this copy the bar looks for it in the add-ins at run time.
+$rpc = Get-ChildItem "$env:ProgramData\Lenovo\Vantage\Addins\*\*\x64\PowerRpcClient.dll" -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if ($rpc) { Copy-Item $rpc.FullName $dest -Force }
+else { Write-Warning 'PowerRpcClient.dll not found in Lenovo Vantage''s add-ins: the charge-limit toggle will say n/a' }
 Set-ItemProperty $run -Name tpfan-bar -Value "`"$dest\tpfan-bar.exe`""
 Start-Process "$dest\tpfan-bar.exe"
 "tpfan-bar installed in $dest, starts at logon"
