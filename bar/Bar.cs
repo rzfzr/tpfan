@@ -210,7 +210,7 @@ sealed unsafe class Bar {
             (Kind.Ram, Dia),
             (Kind.Power, NumBox("88") + unitGap + small),
             (Kind.Temp, TempW + S(8) + NumBox("8888") + unitGap + S(PixelFont.Small.Width("rpm"))),   // temperature + fan
-            (Kind.Battery, NumBox("100") + unitGap + S(PixelFont.Small.Width("%")) + S(5) + ArrowW),   // charge + rate arrow
+            (Kind.Battery, PctW + S(5) + ArrowW + S(6) + TimeW),   // charge + rate arrow + time to full / empty
             (Kind.Charge, ChargeW),   // charge-limit toggle
         };
         _items.Clear();
@@ -319,11 +319,17 @@ sealed unsafe class Bar {
                            _s.RpmStale ? Palette.Grey(l) : _s.FanBoost ? Palette.Red(l) : _s.FanForced ? Palette.Yellow(l) : Palette.Text(l));
                     break;
                 case Kind.Battery: {
-                    // charge, then the rate arrow, as one item (one hover area and tooltip)
+                    // charge, the rate arrow, then the time to full or empty, as one item (one hover area and tooltip)
                     int p = _s.Percent;
-                    Number(x, NumBox("100"), p < 0 ? "--" : p.ToString(Inv), "%",
-                           p < 0 ? Palette.Grey(l) : p <= 15 && !_s.Ac ? Palette.Red(l) : p <= 30 && !_s.Ac ? Palette.Amber(l) : Palette.Text(l));
-                    RateArrow(x + it.W - ArrowW);
+                    var color = p < 0 ? Palette.Grey(l) : p <= 15 && !_s.Ac ? Palette.Red(l) : p <= 30 && !_s.Ac ? Palette.Amber(l) : Palette.Text(l);
+                    Number(x, NumBox("100"), p < 0 ? "--" : p.ToString(Inv), "%", color);
+                    int ax = x + PctW + S(5);
+                    RateArrow(ax);
+                    // left-aligned after the arrow; nothing when plugged in and idle, a grey -:-- until there is a rate
+                    if (p >= 0 && (_s.Charging || _s.Discharging)) {
+                        double h = BatteryHours;
+                        c.Text(PixelFont.Big, double.IsNaN(h) ? "-:--" : Clock(h), ax + ArrowW + S(6), BigY, _scale, double.IsNaN(h) ? Palette.Grey(l) : color);
+                    }
                     break;
                 }
                 case Kind.Charge: ChargeIcon(x); break;
@@ -366,6 +372,15 @@ sealed unsafe class Bar {
     }
 
     int ArrowW => 2 * S(3) + 1;   // odd, so the arrow has a centre column
+    int PctW => NumBox("100") + S(2) + S(PixelFont.Small.Width("%"));   // the charge part of the Battery item
+    int TimeW => NumBox("88:88");                                       // its time to full / empty
+
+    /// Where charging ends: the charge limit's stop level while it is on, else 100 %.
+    int ChargeTarget => _charge.Now == Charge.State.On && _charge.CurStop is > 0 and < 100 ? _charge.CurStop : 100;
+    /// Hours to the charge target while charging, to empty while discharging; NaN if unknown or idle.
+    double BatteryHours => _s.Charging ? _s.HoursTo(ChargeTarget) : _s.Discharging ? _s.HoursLeft : double.NaN;
+    /// "h:mm", at most 99:59.
+    static string Clock(double h) { int m = Math.Min((int)Math.Round(h * 60), 99 * 60 + 59); return $"{m / 60}:{m % 60:00}"; }
     int TempW => NumBox("100") + S(2) + S(PixelFont.Small.Width("o"));   // the temperature part of the Temp item
 
     /// Battery rate: a full-height arrow, up while charging, down while discharging; its colour is the watts.
@@ -518,8 +533,11 @@ sealed unsafe class Bar {
         if (_s.Percent < 0) return "No battery";
         string t = $"Battery {_s.Percent} %";
         double w = Math.Abs(_s.RateW);
-        if (_s.Charging && !double.IsNaN(w)) t += $"\nCharging {w.ToString("0.0", Inv)} W" + (double.IsNaN(_s.HoursToFull) ? "" : $", full in {Dur(_s.HoursToFull)}");
-        else if (_s.Discharging && !double.IsNaN(w)) t += $"\nUsing {w.ToString("0.0", Inv)} W" + (double.IsNaN(_s.HoursLeft) ? "" : $", {Dur(_s.HoursLeft)} left");
+        double h = BatteryHours;
+        int target = ChargeTarget;
+        if (_s.Charging && !double.IsNaN(w)) t += $"\nCharging {w.ToString("0.0", Inv)} W"
+            + (double.IsNaN(h) ? "" : target < 100 ? $", {target} % (charge limit) in {Dur(h)}" : $", full in {Dur(h)}");
+        else if (_s.Discharging && !double.IsNaN(w)) t += $"\nUsing {w.ToString("0.0", Inv)} W" + (double.IsNaN(h) ? "" : $", {Dur(h)} left");
         else t += _s.Ac ? "\nPlugged in, not charging" : "";
         return t;
     }

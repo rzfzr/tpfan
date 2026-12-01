@@ -13,9 +13,11 @@ sealed unsafe partial class Sensors {
     static readonly string StatusFile = Path.Combine(TpfanDir, "status.txt");
     static readonly Regex StatusRx = new Regex(@"tctl=(\S+) avg=\S+ (.*)$");
 
-    public double CpuW = double.NaN, Tctl = double.NaN, RateW = double.NaN, HoursLeft = double.NaN, HoursToFull = double.NaN;
+    public double CpuW = double.NaN, Tctl = double.NaN, RateW = double.NaN, HoursLeft = double.NaN;
     public bool Ac, Charging, Discharging;
     public int Percent = -1;
+    uint _maxMWh, _remainingMWh;     // full-charge capacity and charge left
+    double _avgW = double.NaN;       // the rate averaged over ~30 s, signed like RateW
     public string Fan = "";
     public int Rpm = -1;          // last fan speed tpfan read (it reads it every 5 s; not while paused)
     public bool FanForced;        // tpfan holds a step above BIOS auto
@@ -154,17 +156,28 @@ sealed unsafe partial class Sensors {
     [LibraryImport("powrprof.dll")] private static partial uint CallNtPowerInformation(int level, IntPtr input, uint inputLength, out BatteryState output, uint outputLength);
 
     void ReadBattery() {
-        RateW = HoursLeft = HoursToFull = double.NaN; Charging = Discharging = false; Percent = -1;
-        if (!GetSystemPowerStatus(out var ps)) return;
+        RateW = HoursLeft = double.NaN; Charging = Discharging = false; Percent = -1;
+        if (!GetSystemPowerStatus(out var ps)) { _avgW = double.NaN; return; }
         Ac = ps.AcLine == 1;
         bool present = ps.BatteryFlag != 128 && ps.BatteryFlag != 255 && ps.BatteryPercent <= 100;
-        if (!present) return;
+        if (!present) { _avgW = double.NaN; return; }
         Percent = ps.BatteryPercent;
-        if (CallNtPowerInformation(5, IntPtr.Zero, 0, out var b, (uint)sizeof(BatteryState)) != 0) return;
+        if (CallNtPowerInformation(5, IntPtr.Zero, 0, out var b, (uint)sizeof(BatteryState)) != 0) { _avgW = double.NaN; return; }
         Charging = b.Charging != 0; Discharging = b.Discharging != 0;
+        _maxMWh = b.MaxCapacity; _remainingMWh = b.RemainingCapacity;
         if (b.Rate != int.MinValue) RateW = b.Rate / 1000.0;   // int.MinValue = BATTERY_UNKNOWN_RATE
-        if (Charging && b.Rate > 0 && b.MaxCapacity > b.RemainingCapacity) HoursToFull = (b.MaxCapacity - b.RemainingCapacity) / (double)b.Rate;
-        if (Discharging && b.EstimatedTime != uint.MaxValue && b.EstimatedTime > 0) HoursLeft = b.EstimatedTime / 3600.0;
+        // The estimates use the rate averaged over ~30 s: the battery reports a new rate only every few seconds, and
+        // Windows' own estimate (remaining / that rate) swings by hours with one busy moment. Restarts on a direction change.
+        if (double.IsNaN(RateW) || Math.Abs(RateW) < 0.05 || (!Charging && !Discharging)) _avgW = double.NaN;
+        else if (double.IsNaN(_avgW) || Math.Sign(RateW) != Math.Sign(_avgW)) _avgW = RateW;
+        else _avgW += (RateW - _avgW) / 30;
+        if (Discharging && _avgW < 0) HoursLeft = _remainingMWh / 1000.0 / -_avgW;
+    }
+
+    /// Hours until the battery reaches `percent` of its full-charge capacity while charging (NaN when not charging).
+    public double HoursTo(int percent) {
+        double target = _maxMWh * percent / 100.0;
+        return Charging && _avgW > 0 && target > _remainingMWh ? (target - _remainingMWh) / 1000.0 / _avgW : double.NaN;
     }
 }
 
