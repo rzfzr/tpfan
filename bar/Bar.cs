@@ -276,7 +276,7 @@ sealed unsafe class Bar {
         if (ProcsWanted) _p.Sample();
         _s.Read();
         _modes.Refresh();
-        _charge.Refresh();   // at most once a minute (it goes through the EC)
+        _charge.Refresh(_s.Ac);   // once a minute and after a plug or unplug (it goes through the EC)
         _light = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is int v && v == 1;
         if (_strip == IntPtr.Zero) return;
         string names = _modes.All.Count > 0 ? string.Join(",", _modes.All.Select(m => m.Name)) : "";
@@ -567,6 +567,7 @@ sealed unsafe class Bar {
             + (double.IsNaN(h) ? "" : target < 100 ? $", {target} % (charge limit) in {Dur(h)}" : $", full in {Dur(h)}");
         else if (_s.Discharging && !double.IsNaN(w)) t += $"\nUsing {w.ToString("0.0", Inv)} W" + (double.IsNaN(h) ? "" : $", {Dur(h)} left");
         else t += _s.Ac ? "\nPlugged in, not charging" : "";
+        if (_s.Ac && _charge.AdapterW > 0) t += $"\nCharger {_charge.AdapterW} W";
         return t;
     }
 

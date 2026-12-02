@@ -162,7 +162,7 @@ Left to right:
 | RAM | blue pie: memory in use | `GlobalMemoryStatusEx` |
 | CPU power, W | blue | Windows' RAPL performance counter `\Energy Meter(RAPL_Package0_PKG)\Power` |
 | CPU temperature and fan | Tctl in ° (white, yellow from 85, red from 95), then the fan in rpm (white on the BIOS curve, yellow while tpfan holds a step above it, red while the long-load boost is on, grey when the reading is over 15 s old, i.e. tpfan has paused longer than its 5 s back-off after an EC error (display on, wake)). One tooltip. **Click: tpfan log** | tpfan's `status.txt`: `tctl=`, `rpm=` (read every 5 s) and `step=`; `--` when tpfan isn't running |
-| Battery | the charge in % (white, amber at 30 % and red at 15 % on battery), then, while charging or discharging, the time to full or empty in `h:mm` (without it the item narrows to the charge alone; the charge's colour; grey `-:--` until there is a rate; while the charge limit is on, "full" is its stop level). The time uses the rate averaged over ~30 s (the battery reports a new rate only every few seconds, and Windows' own estimate, remaining ÷ that rate, swings by hours with one busy moment). One tooltip: charge, exact watts, time to full or empty | `GetSystemPowerStatus`, `CallNtPowerInformation(SystemBatteryState)` |
+| Battery | the charge in % (white, amber at 30 % and red at 15 % on battery), then, while charging or discharging, the time to full or empty in `h:mm` (without it the item narrows to the charge alone; the charge's colour; grey `-:--` until there is a rate; while the charge limit is on, "full" is its stop level). The time uses the rate averaged over ~30 s (the battery reports a new rate only every few seconds, and Windows' own estimate, remaining ÷ that rate, swings by hours with one busy moment). One tooltip: charge, exact watts, time to full or empty, and while plugged in the charger's rating ("Charger 90 W") | `GetSystemPowerStatus`, `CallNtPowerInformation(SystemBatteryState)`; the charger's rating from the Lenovo PM Service (below) |
 | Charge limit | a small upright battery. Its colour is the battery rate (the watts): discharging yellow, orange at 18 W, red from 35 W; charging green to cyan at 45 W; white when plugged in and not charging. Its shape is the limit: dim fill to the top = no limit (charges to 100 %); filled up to a bar sticking out on both sides = limit on; empty while reading or setting, or when it can't (the tooltip says why, after the exact watts). **Click: off ↔ 88–94 %** (charge when below 88 %, stop at 94 %) | the Lenovo PM Service, see below |
 
 The charge limit is the ThinkPad charge threshold that Lenovo Vantage sets, set the same way: Vantage asks the **Lenovo PM
@@ -172,6 +172,10 @@ Service** (`IBMPMSVC`, from the ThinkPad power-management driver, not from Vanta
 bools; signatures from Vantage's .NET wrapper `Lenovo.Vantage.PowerRpcClient.dll`). Off is `(0, 0)`, as Vantage's own
 UI does it: the EC keeps the last values but reports the threshold disabled; `(0, 100)` would not do, as a start of 0
 keeps the old start. The calls run on a pool thread, and the value is re-read once a minute in case Vantage changed it.
+The same DLL gives the charger's rating for the battery tooltip: `ClientGetAcAdapterWattage(slot 1, int* watts, bool*
+capable)` (90 with this laptop's 90 W charger; slot 0 answers not capable). It is read with the threshold, and again
+1 s and 5 s after Windows sees the charger plugged in or out. The EC may keep the last charger's value after
+unplugging, so the tooltip shows it only while on AC.
 `bar\install.ps1` copies the DLL from Vantage's add-ins (`%ProgramData%\Lenovo\Vantage\Addins\*\*\x64\`, it isn't in the
 repo); without that copy the bar looks for it there. It works from an unsigned process and without admin.
 
