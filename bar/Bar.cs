@@ -24,6 +24,7 @@ sealed unsafe class Bar {
     /// Gap = space to the next item. Mode items are one per mode (a 3-way switch); Mode holds its name.
     sealed class Item { public Kind Kind; public int X, W, Gap; public string Mode, Tip = ""; }
     string _modeNames = "";   // the modes the switch was laid out for
+    bool _timeShown;          // whether the Battery item was laid out with its time to full / empty
 
     readonly Sensors _s = new Sensors();
     readonly Procs _p = new Procs();   // top processes, sampled only while the mouse is over CPU, disk, RAM or network
@@ -34,6 +35,7 @@ sealed unsafe class Bar {
     uint _taskbarCreated;
     int _dpi, _scale = 1, _w, _h, _hover = -1, _posX = int.MinValue, _posY, _cores;
     bool _light, _tracking, _shrunk, _creating;
+    int _taskRight;   // the task buttons' right edge as Explorer laid it out, before the strip took its room
     Canvas _canvas;
     IntPtr _memDc, _dib, _bits;
 
@@ -173,7 +175,14 @@ sealed unsafe class Bar {
     void ShrinkTaskList(int limit) {
         IntPtr rebar = FindWindowEx(_taskbar, IntPtr.Zero, "ReBarWindow32", null);
         IntPtr task = rebar == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(rebar, IntPtr.Zero, "MSTaskSwWClass", null);
-        if (task == IntPtr.Zero || !GetWindowRect(task, out var ts) || ts.Right <= limit || limit <= ts.Left) return;
+        if (task == IntPtr.Zero || !GetWindowRect(task, out var ts) || limit <= ts.Left) return;
+        if (ts.Right < limit) {
+            // the strip got narrower (the battery time went away): give back what we took, up to Explorer's own edge
+            if (!_shrunk || task != _taskList) return;
+            limit = Math.Min(limit, _taskRight);
+            if (ts.Right >= limit) return;
+        } else if (ts.Right == limit) return;
+        else _taskRight = ts.Right;   // Explorer's width, before we shrink it
         var q = new POINT { X = ts.Left, Y = ts.Top };
         ScreenToClient(rebar, ref q);
         MoveWindow(task, q.X, q.Y, limit - ts.Left, ts.Height, true);
@@ -202,15 +211,16 @@ sealed unsafe class Bar {
     void Measure() {
         _scale = Math.Max(1, (int)Math.Round(_dpi / 96.0));
         _cores = Math.Max(1, _s.CoreLoad.Length == 0 ? 6 : _s.CoreLoad.Length);
-        int unitGap = S(2), small = S(PixelFont.Small.Width("W"));
+        int unitGap = S(2);
+        _timeShown = TimeShown;
         var widths = new (Kind, int)[] {
             (Kind.Cpu, _cores * S(3) + (_cores - 1) * S(1)),
             (Kind.Disk, Dia),
             (Kind.Net, S(5) + S(3) + NetNum + S(2) + NetUnitW),
             (Kind.Ram, Dia),
-            (Kind.Power, NumBox("88") + unitGap + small),
-            (Kind.Temp, TempW + S(8) + NumBox("8888") + unitGap + S(PixelFont.Small.Width("rpm"))),   // temperature + fan
-            (Kind.Battery, PctW + S(6) + TimeW),   // charge + time to full / empty
+            (Kind.Power, NumBox("88") + unitGap + UnitW("W")),
+            (Kind.Temp, TempW + S(8) + NumBox("8888") + unitGap + UnitW("rpm")),   // temperature + fan
+            (Kind.Battery, PctW + (_timeShown ? S(6) + TimeW : 0)),   // charge, then the time to full / empty if any
             (Kind.Charge, ChargeW),   // charge-limit toggle, coloured by the battery rate
         };
         _items.Clear();
@@ -268,7 +278,10 @@ sealed unsafe class Bar {
         _light = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is int v && v == 1;
         if (_strip == IntPtr.Zero) return;
         string names = _modes.All.Count > 0 ? string.Join(",", _modes.All.Select(m => m.Name)) : "";
-        if ((_s.CoreLoad.Length != 0 && _s.CoreLoad.Length != _cores) || names != _modeNames) Measure();
+        if ((_s.CoreLoad.Length != 0 && _s.CoreLoad.Length != _cores) || names != _modeNames || TimeShown != _timeShown) {
+            Measure();
+            Layout();   // move the strip to its new width now, not at the next 250 ms tick
+        }
         Tooltips();
         Draw();
     }
@@ -324,7 +337,7 @@ sealed unsafe class Bar {
                     var color = p < 0 ? Palette.Grey(l) : p <= 15 && !_s.Ac ? Palette.Red(l) : p <= 30 && !_s.Ac ? Palette.Amber(l) : Palette.Text(l);
                     Number(x, NumBox("100"), p < 0 ? "--" : p.ToString(Inv), "%", color);
                     // left-aligned; nothing when plugged in and idle, a grey -:-- until there is a rate
-                    if (p >= 0 && (_s.Charging || _s.Discharging)) {
+                    if (_timeShown) {
                         double h = BatteryHours;
                         c.Text(PixelFont.Big, double.IsNaN(h) ? "-:--" : Clock(h), x + PctW + S(6), BigY, _scale, double.IsNaN(h) ? Palette.Grey(l) : color);
                     }
@@ -369,8 +382,11 @@ sealed unsafe class Bar {
         _canvas.Text(PixelFont.Small, unit, nx + NetNum + S(2), y + S(PixelFont.Mid.Height - 7), _scale, color);
     }
 
-    int PctW => NumBox("100") + S(2) + S(PixelFont.Small.Width("%"));   // the charge part of the Battery item
-    int TimeW => NumBox("88:88");                                       // its time to full / empty
+    int PctW => NumBox("100") + S(2) + UnitW("%");   // the charge part of the Battery item
+    int TimeW => NumBox("88:88");                    // its time to full / empty
+    /// The time to full or empty is shown only while charging or discharging; otherwise the Battery item narrows to
+    /// the charge alone (re-measured when this changes).
+    bool TimeShown => _s.Percent >= 0 && (_s.Charging || _s.Discharging);
 
     /// Where charging ends: the charge limit's stop level while it is on, else 100 %.
     int ChargeTarget => _charge.Now == Charge.State.On && _charge.CurStop is > 0 and < 100 ? _charge.CurStop : 100;
@@ -395,12 +411,15 @@ sealed unsafe class Bar {
     }
 
     /// A big number right-aligned in its box, then a small unit on the same baseline.
+    /// The degree sign stays small, at the top; the other units are in the Unit font.
     void Number(int x, int box, string text, string unit, Rgba color) {
         int w = S(PixelFont.Big.Width(text));
         _canvas.Text(PixelFont.Big, text, x + box - w, BigY, _scale, color);
-        int uy = unit == "o" ? BigY : BigY + S(PixelFont.Big.Height - 7);   // small font baseline = its row 6
-        _canvas.Text(PixelFont.Small, unit, x + box + S(2), uy, _scale, color);
+        if (unit == "o") _canvas.Text(PixelFont.Small, unit, x + box + S(2), BigY, _scale, color);
+        else _canvas.Text(PixelFont.Unit, unit, x + box + S(2), BigY + S(PixelFont.Big.Height - 1 - PixelFont.UnitBaseline), _scale, color);
     }
+
+    int UnitW(string unit) => S(PixelFont.Unit.Width(unit));
 
     void Present() {
         fixed (uint* src = _canvas.Px) Buffer.MemoryCopy(src, (void*)_bits, (long)_w * _h * 4, (long)_w * _h * 4);
