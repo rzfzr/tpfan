@@ -210,8 +210,8 @@ sealed unsafe class Bar {
             (Kind.Ram, Dia),
             (Kind.Power, NumBox("88") + unitGap + small),
             (Kind.Temp, TempW + S(8) + NumBox("8888") + unitGap + S(PixelFont.Small.Width("rpm"))),   // temperature + fan
-            (Kind.Battery, PctW + S(5) + ArrowW + S(6) + TimeW),   // charge + rate arrow + time to full / empty
-            (Kind.Charge, ChargeW),   // charge-limit toggle
+            (Kind.Battery, PctW + S(6) + TimeW),   // charge + time to full / empty
+            (Kind.Charge, ChargeW),   // charge-limit toggle, coloured by the battery rate
         };
         _items.Clear();
         int x = S(6);
@@ -319,16 +319,14 @@ sealed unsafe class Bar {
                            _s.RpmStale ? Palette.Grey(l) : _s.FanBoost ? Palette.Red(l) : _s.FanForced ? Palette.Yellow(l) : Palette.Text(l));
                     break;
                 case Kind.Battery: {
-                    // charge, the rate arrow, then the time to full or empty, as one item (one hover area and tooltip)
+                    // charge, then the time to full or empty, as one item (one hover area and tooltip)
                     int p = _s.Percent;
                     var color = p < 0 ? Palette.Grey(l) : p <= 15 && !_s.Ac ? Palette.Red(l) : p <= 30 && !_s.Ac ? Palette.Amber(l) : Palette.Text(l);
                     Number(x, NumBox("100"), p < 0 ? "--" : p.ToString(Inv), "%", color);
-                    int ax = x + PctW + S(5);
-                    RateArrow(ax);
-                    // left-aligned after the arrow; nothing when plugged in and idle, a grey -:-- until there is a rate
+                    // left-aligned; nothing when plugged in and idle, a grey -:-- until there is a rate
                     if (p >= 0 && (_s.Charging || _s.Discharging)) {
                         double h = BatteryHours;
-                        c.Text(PixelFont.Big, double.IsNaN(h) ? "-:--" : Clock(h), ax + ArrowW + S(6), BigY, _scale, double.IsNaN(h) ? Palette.Grey(l) : color);
+                        c.Text(PixelFont.Big, double.IsNaN(h) ? "-:--" : Clock(h), x + PctW + S(6), BigY, _scale, double.IsNaN(h) ? Palette.Grey(l) : color);
                     }
                     break;
                 }
@@ -340,16 +338,16 @@ sealed unsafe class Bar {
 
     int ChargeW => S(13);   // a 9-wide battery, with the limit line 2 wider on each side
 
-    /// The charge limit: a small upright battery. Off: white outline, dim fill to the top (charges to 100 %).
-    /// On: green, filled up to a bar that sticks out on both sides (the stop level; placed for legibility, not to
-    /// scale). Grey while reading or setting, red when it can't be read or set.
+    /// The charge limit: a small upright battery, its colour the battery rate (see RateColor). Its shape is the
+    /// limit: off = dim fill to the top (charges to 100 %); on = filled up to a bar that sticks out on both sides
+    /// (the stop level; placed for legibility, not to scale); empty while reading or setting, or when it can't be
+    /// read or set (the tooltip says why).
     void ChargeIcon(int x) {
         var c = _canvas; bool l = _light;
         var st = _charge.Now;
         int t = _scale, h = Math.Min(S(20), _h - S(4)), y = (_h - h) / 2;
         int bw = S(9), nubW = S(3), nubH = S(2), bx = x + S(2), by = y + nubH, bh = h - nubH;
-        var color = st == Charge.State.On ? Palette.Green(l) : st == Charge.State.Off ? Palette.Text(l)
-                  : st == Charge.State.Error ? Palette.Red(l) : Palette.Grey(l);
+        var color = RateColor();
         c.Fill(bx + (bw - nubW) / 2, y, nubW, nubH, color);
         c.Fill(bx, by, bw, t, color); c.Fill(bx, by + bh - t, bw, t, color);
         c.Fill(bx, by, t, bh, color); c.Fill(bx + bw - t, by, t, bh, color);
@@ -371,7 +369,6 @@ sealed unsafe class Bar {
         _canvas.Text(PixelFont.Small, unit, nx + NetNum + S(2), y + S(PixelFont.Mid.Height - 7), _scale, color);
     }
 
-    int ArrowW => 2 * S(3) + 1;   // odd, so the arrow has a centre column
     int PctW => NumBox("100") + S(2) + S(PixelFont.Small.Width("%"));   // the charge part of the Battery item
     int TimeW => NumBox("88:88");                                       // its time to full / empty
 
@@ -383,20 +380,18 @@ sealed unsafe class Bar {
     static string Clock(double h) { int m = Math.Min((int)Math.Round(h * 60), 99 * 60 + 59); return $"{m / 60}:{m % 60:00}"; }
     int TempW => NumBox("100") + S(2) + S(PixelFont.Small.Width("o"));   // the temperature part of the Temp item
 
-    /// Battery rate: a full-height arrow, up while charging, down while discharging; its colour is the watts.
-    /// Discharging runs warm: yellow (light use) -> orange (18 W) -> red (35 W and more). Charging runs green -> cyan
-    /// (45 W). A grey dash when plugged in and idle.
-    void RateArrow(int x) {
-        var c = _canvas; bool l = _light;
+    /// The battery rate as a colour, for the charge-limit icon. Discharging runs warm: yellow (light use) -> orange
+    /// (18 W) -> red (35 W and more). Charging runs green -> cyan (45 W). White when plugged in and idle, grey with
+    /// no battery.
+    Rgba RateColor() {
+        bool l = _light;
         double w = Math.Abs(_s.RateW);
-        int aw = ArrowW, ah = Math.Min(S(20), _h - S(4)), ay = (_h - ah) / 2;
-        if (_s.Percent < 0) return;
+        if (_s.Percent < 0) return Palette.Grey(l);
         bool idle = double.IsNaN(w) || w < 0.05 || (!_s.Charging && !_s.Discharging);
-        if (idle) { c.Fill(x, ay + ah / 2 - _scale / 2, aw, _scale, Palette.Grey(l)); return; }
-        var color = _s.Charging
+        if (idle) return Palette.Text(l);
+        return _s.Charging
             ? (l ? Rgba.Scale(w, (5, 0x107C10), (45, 0x006E8C)) : Rgba.Scale(w, (5, 0x74E27E), (45, 0x4FD8FF)))
             : (l ? Rgba.Scale(w, (5, 0x8A6A00), (18, 0xB35C00), (35, 0xC42B1C)) : Rgba.Scale(w, (5, 0xFFE066), (18, 0xFF9A3C), (35, 0xFF4A3D)));
-        c.Arrow(x, ay, aw, ah, _s.Charging, ah, color);
     }
 
     /// A big number right-aligned in its box, then a small unit on the same baseline.
@@ -518,7 +513,7 @@ sealed unsafe class Bar {
                        + (_s.RpmStale || _s.BoostTip == "" ? "" : "\n" + _s.BoostTip)
                        + "\nClick: tpfan log";
             case Kind.Battery: return BatteryTip();
-            case Kind.Charge: return _charge.Now switch {
+            case Kind.Charge: return RateTip() + _charge.Now switch {
                 Charge.State.On => $"Charge limit on: charges when below {_charge.CurStart} %, stops at {_charge.CurStop} %\nClick: no limit (charge to 100 %)",
                 Charge.State.Off => $"Charge limit off: charges to 100 %\nClick: keep it between {Charge.Start} and {Charge.Stop} %",
                 Charge.State.Busy => "Charge limit: setting…",
@@ -527,6 +522,15 @@ sealed unsafe class Bar {
             };
         }
         return "";
+    }
+
+    /// The rate line that heads the charge-limit tooltip (the icon's colour), with its newline; "" with no battery.
+    string RateTip() {
+        if (_s.Percent < 0) return "";
+        double w = Math.Abs(_s.RateW);
+        if (_s.Charging && !double.IsNaN(w)) return $"Charging {w.ToString("0.0", Inv)} W\n";
+        if (_s.Discharging && !double.IsNaN(w)) return $"Using {w.ToString("0.0", Inv)} W\n";
+        return _s.Ac ? "Plugged in, not charging\n" : "";
     }
 
     string BatteryTip() {
