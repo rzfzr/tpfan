@@ -208,6 +208,7 @@ sealed unsafe class Bar {
     int NetNum => S(Math.Max(PixelFont.Net.Width("99.9"), PixelFont.Net.Width("999")));
     int NetUnitW => S(new[] { "Kbps", "Mbps", "Gbps" }.Max(u => PixelFont.NetUnit.Width(u)));
     int NetArrowW => S(PixelFont.NetUnit.Width("^"));
+    int NetShift => S(6);   // the receive line sits this much right of the send line (a mild diagonal)
 
     void Measure() {
         _scale = Math.Max(1, (int)Math.Round(_dpi / 96.0));
@@ -217,7 +218,7 @@ sealed unsafe class Bar {
         var widths = new (Kind, int)[] {
             (Kind.Cpu, _cores * S(3) + (_cores - 1) * S(1)),
             (Kind.Disk, Dia),
-            (Kind.Net, NetArrowW + S(3) + NetNum + S(2) + NetUnitW),
+            (Kind.Net, NetShift + NetArrowW + S(3) + NetNum + S(2) + NetUnitW),
             (Kind.Ram, Dia),
             (Kind.Power, NumBox("88") + unitGap + UnitW("W")),
             (Kind.Temp, TempW + S(8) + NumBox("8888") + unitGap + UnitW("rpm")),   // temperature + fan
@@ -317,11 +318,11 @@ sealed unsafe class Bar {
                 case Kind.Disk: c.Pie(_s.DiskActive, x, (_h - Dia) / 2, Dia, S(1), Palette.Disk(l), Palette.Disk(l)); break;
                 case Kind.Ram: c.Pie(_s.RamPercent, x, (_h - Dia) / 2, Dia, S(1), Palette.Ram(l), Palette.Ram(l)); break;
                 case Kind.Net: {
-                    // two lines, send above receive; the block counts the receive unit's descender ("p")
+                    // send above, receive below and shifted right; the block counts the receive unit's descender ("p")
                     int lh = S(PixelFont.Net.Height), desc = S(PixelFont.NetUnit.Height - 1 - PixelFont.NetUnitBaseline);
-                    int gap = _h - 2 * lh - desc >= S(4) ? S(2) : S(1), top = Math.Max(0, (_h - 2 * lh - gap - desc) / 2);
+                    int gap = Math.Clamp(_h - 2 * lh - desc, S(1), S(3)), top = Math.Max(0, (_h - 2 * lh - gap - desc) / 2);
                     NetLine(x, top, _s.SendBps, "^", Palette.Send(l));
-                    NetLine(x, top + lh + gap, _s.RecvBps, "v", Palette.Recv(l));
+                    NetLine(x + NetShift, top + lh + gap, _s.RecvBps, "v", Palette.Recv(l));
                     break;
                 }
                 case Kind.Power: Number(x, NumBox("88"), double.IsNaN(_s.CpuW) ? "--" : Num(_s.CpuW), "W", Palette.Cpu(l)); break;
