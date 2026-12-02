@@ -158,7 +158,7 @@ Left to right:
 | Mode switch | one letter per mode in the config: **E P M**. The applied one is lit (Eco green, Performance white, Maximum red), the others dim; grey while a switch is pending. **Click a letter: that mode** | `mode=` in tpfan's `status.txt`; a click rewrites `"Mode"` in its config |
 | CPU | one green bar per physical core: the busier of its two threads | `\Processor Information(*)\% Processor Utility`, Task Manager's CPU figure |
 | Disk | orange pie: active time | `\PhysicalDisk(_Total)\% Idle Time` (active = 100 − idle, as in Task Manager) |
-| Network | ▲ send (blue) and ▼ receive (green) in Task Manager's units: whole Kbps, Mbps and Gbps with one decimal below 100 | `GetIfTable2`, hardware adapters only, so VPN tunnels aren't counted twice |
+| Network | ▲ send (blue, top left) and ▼ receive (green, bottom right, on a diagonal) in Task Manager's units: whole Kbps, Mbps and Gbps with one decimal below 100, written Kb, Mb and Gb on the bar (the tooltip has the full unit) | `GetIfTable2`, hardware adapters only, so VPN tunnels aren't counted twice |
 | RAM | blue pie: memory in use | `GlobalMemoryStatusEx` |
 | CPU power, W | blue | Windows' RAPL performance counter `\Energy Meter(RAPL_Package0_PKG)\Power` |
 | CPU temperature and fan | Tctl in ° (white, yellow from 85, red from 95), then the fan in rpm (white on the BIOS curve, yellow while tpfan holds a step above it, red while the long-load boost is on, grey when the reading is over 15 s old, i.e. tpfan has paused longer than its 5 s back-off after an EC error (display on, wake)). One tooltip. **Click: tpfan log** | tpfan's `status.txt`: `tctl=`, `rpm=` (read every 5 s) and `step=`; `--` when tpfan isn't running |

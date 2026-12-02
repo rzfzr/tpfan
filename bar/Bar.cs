@@ -206,7 +206,7 @@ sealed unsafe class Bar {
     int Dia => Math.Min(S(18), _h - S(6));
     int NumBox(string widest) => S(PixelFont.Big.Width(widest));
     int NetNum => S(Math.Max(PixelFont.Net.Width("99.9"), PixelFont.Net.Width("999")));
-    int NetUnitW => S(new[] { "Kbps", "Mbps", "Gbps" }.Max(u => PixelFont.NetUnit.Width(u)));
+    int NetUnitW => S(new[] { "Kb", "Mb", "Gb" }.Max(u => PixelFont.NetUnit.Width(u)));
     int NetArrowW => S(PixelFont.NetUnit.Width("^"));
     int NetShift => NetNum + S(2);   // a diagonal: the receive line's number starts where the send line's unit does
 
@@ -318,9 +318,9 @@ sealed unsafe class Bar {
                 case Kind.Disk: c.Pie(_s.DiskActive, x, (_h - Dia) / 2, Dia, S(1), Palette.Disk(l), Palette.Disk(l)); break;
                 case Kind.Ram: c.Pie(_s.RamPercent, x, (_h - Dia) / 2, Dia, S(1), Palette.Ram(l), Palette.Ram(l)); break;
                 case Kind.Net: {
-                    // send top left, receive bottom right (their numbers share no columns); the block counts the receive unit's descender ("p")
-                    int lh = S(PixelFont.Net.Height), desc = S(PixelFont.NetUnit.Height - 1 - PixelFont.NetUnitBaseline);
-                    int gap = Math.Clamp(_h - 2 * lh - desc, S(1), S(3)), top = Math.Max(0, (_h - 2 * lh - gap - desc) / 2);
+                    // send top left, receive bottom right (their numbers share no columns)
+                    int lh = S(PixelFont.Net.Height);
+                    int gap = Math.Clamp(_h - 2 * lh, S(1), S(4)), top = Math.Max(0, (_h - 2 * lh - gap) / 2);
                     NetLine(x, top, _s.SendBps, "^", Palette.Send(l));
                     NetLine(x + NetShift, top + lh + gap, _s.RecvBps, "v", Palette.Recv(l));
                     break;
@@ -383,6 +383,7 @@ sealed unsafe class Bar {
         int nx = x + NetArrowW + S(3), h = PixelFont.Net.Height;
         _canvas.Text(PixelFont.NetUnit, arrow, x, y + S((h - 4) / 2), _scale, color);
         _canvas.Text(PixelFont.Net, num, nx + NetNum - S(PixelFont.Net.Width(num)), y, _scale, color);
+        unit = unit[..^2];   // "Kbps" -> "Kb": the tooltip has the full unit
         _canvas.Text(PixelFont.NetUnit, unit, nx + NetNum + S(2), y + S(h - 1 - PixelFont.NetUnitBaseline), _scale, color);
     }
 
