@@ -208,7 +208,7 @@ sealed unsafe class Bar {
     int NetNum => S(Math.Max(PixelFont.Net.Width("99.9"), PixelFont.Net.Width("999")));
     int NetUnitW => S(new[] { "Kbps", "Mbps", "Gbps" }.Max(u => PixelFont.NetUnit.Width(u)));
     int NetArrowW => S(PixelFont.NetUnit.Width("^"));
-    int NetShift => S(6);   // the receive line sits this much right of the send line (a mild diagonal)
+    int NetShift => NetNum + S(2);   // a diagonal: the receive line's number starts where the send line's unit does
 
     void Measure() {
         _scale = Math.Max(1, (int)Math.Round(_dpi / 96.0));
@@ -318,7 +318,7 @@ sealed unsafe class Bar {
                 case Kind.Disk: c.Pie(_s.DiskActive, x, (_h - Dia) / 2, Dia, S(1), Palette.Disk(l), Palette.Disk(l)); break;
                 case Kind.Ram: c.Pie(_s.RamPercent, x, (_h - Dia) / 2, Dia, S(1), Palette.Ram(l), Palette.Ram(l)); break;
                 case Kind.Net: {
-                    // send above, receive below and shifted right; the block counts the receive unit's descender ("p")
+                    // send top left, receive bottom right (their numbers share no columns); the block counts the receive unit's descender ("p")
                     int lh = S(PixelFont.Net.Height), desc = S(PixelFont.NetUnit.Height - 1 - PixelFont.NetUnitBaseline);
                     int gap = Math.Clamp(_h - 2 * lh - desc, S(1), S(3)), top = Math.Max(0, (_h - 2 * lh - gap - desc) / 2);
                     NetLine(x, top, _s.SendBps, "^", Palette.Send(l));
