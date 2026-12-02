@@ -394,7 +394,7 @@ sealed unsafe class Bar {
     double BatteryHours => _s.Charging ? _s.HoursTo(ChargeTarget) : _s.Discharging ? _s.HoursLeft : double.NaN;
     /// "h:mm", at most 99:59.
     static string Clock(double h) { int m = Math.Min((int)Math.Round(h * 60), 99 * 60 + 59); return $"{m / 60}:{m % 60:00}"; }
-    int TempW => NumBox("100") + S(2) + S(PixelFont.Small.Width("o"));   // the temperature part of the Temp item
+    int TempW => NumBox("100") + S(2) + UnitW("o");   // the temperature part of the Temp item
 
     /// The battery rate as a colour, for the charge-limit icon. Discharging runs warm: yellow (light use) -> orange
     /// (18 W) -> red (35 W and more). Charging runs green -> cyan (45 W). White when plugged in and idle, grey with
@@ -411,11 +411,11 @@ sealed unsafe class Bar {
     }
 
     /// A big number right-aligned in its box, then a small unit on the same baseline.
-    /// The degree sign stays small, at the top; the other units are in the Unit font.
+    /// Units are in the Unit font, on the digits' baseline; the degree sign sits at the digits' top.
     void Number(int x, int box, string text, string unit, Rgba color) {
         int w = S(PixelFont.Big.Width(text));
         _canvas.Text(PixelFont.Big, text, x + box - w, BigY, _scale, color);
-        if (unit == "o") _canvas.Text(PixelFont.Small, unit, x + box + S(2), BigY, _scale, color);
+        if (unit == "o") _canvas.Text(PixelFont.Unit, unit, x + box + S(2), BigY, _scale, color);
         else _canvas.Text(PixelFont.Unit, unit, x + box + S(2), BigY + S(PixelFont.Big.Height - 1 - PixelFont.UnitBaseline), _scale, color);
     }
 
