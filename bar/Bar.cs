@@ -205,8 +205,9 @@ sealed unsafe class Bar {
     int BigY => (_h - S(PixelFont.Big.Height)) / 2;
     int Dia => Math.Min(S(18), _h - S(6));
     int NumBox(string widest) => S(PixelFont.Big.Width(widest));
-    int NetNum => S(Math.Max(PixelFont.Mid.Width("99.9"), PixelFont.Mid.Width("999")));
-    int NetUnitW => S(new[] { "Kbps", "Mbps", "Gbps" }.Max(u => PixelFont.Small.Width(u)));
+    int NetNum => S(Math.Max(PixelFont.Net.Width("99.9"), PixelFont.Net.Width("999")));
+    int NetUnitW => S(new[] { "Kbps", "Mbps", "Gbps" }.Max(u => PixelFont.NetUnit.Width(u)));
+    int NetArrowW => S(PixelFont.NetUnit.Width("^"));
 
     void Measure() {
         _scale = Math.Max(1, (int)Math.Round(_dpi / 96.0));
@@ -216,7 +217,7 @@ sealed unsafe class Bar {
         var widths = new (Kind, int)[] {
             (Kind.Cpu, _cores * S(3) + (_cores - 1) * S(1)),
             (Kind.Disk, Dia),
-            (Kind.Net, S(5) + S(3) + NetNum + S(2) + NetUnitW),
+            (Kind.Net, NetArrowW + S(3) + NetNum + S(2) + NetUnitW),
             (Kind.Ram, Dia),
             (Kind.Power, NumBox("88") + unitGap + UnitW("W")),
             (Kind.Temp, TempW + S(8) + NumBox("8888") + unitGap + UnitW("rpm")),   // temperature + fan
@@ -316,9 +317,11 @@ sealed unsafe class Bar {
                 case Kind.Disk: c.Pie(_s.DiskActive, x, (_h - Dia) / 2, Dia, S(1), Palette.Disk(l), Palette.Disk(l)); break;
                 case Kind.Ram: c.Pie(_s.RamPercent, x, (_h - Dia) / 2, Dia, S(1), Palette.Ram(l), Palette.Ram(l)); break;
                 case Kind.Net: {
-                    int lh = S(PixelFont.Mid.Height), top = (_h - 2 * lh - S(2)) / 2;
+                    // two lines, send above receive; the block counts the receive unit's descender ("p")
+                    int lh = S(PixelFont.Net.Height), desc = S(PixelFont.NetUnit.Height - 1 - PixelFont.NetUnitBaseline);
+                    int gap = _h - 2 * lh - desc >= S(4) ? S(2) : S(1), top = Math.Max(0, (_h - 2 * lh - gap - desc) / 2);
                     NetLine(x, top, _s.SendBps, "^", Palette.Send(l));
-                    NetLine(x, top + lh + S(2), _s.RecvBps, "v", Palette.Recv(l));
+                    NetLine(x, top + lh + gap, _s.RecvBps, "v", Palette.Recv(l));
                     break;
                 }
                 case Kind.Power: Number(x, NumBox("88"), double.IsNaN(_s.CpuW) ? "--" : Num(_s.CpuW), "W", Palette.Cpu(l)); break;
@@ -373,13 +376,13 @@ sealed unsafe class Bar {
         }
     }
 
-    /// One network line: arrow, number (5x11, right-aligned), unit (5x7 on the number's baseline).
+    /// One network line: arrow (centred on the digits), number (7x13, right-aligned), unit (9 high, on the number's baseline).
     void NetLine(int x, int y, double bps, string arrow, Rgba color) {
         var (num, unit) = NetParts(bps);
-        int nx = x + S(8);
-        _canvas.Text(PixelFont.Small, arrow, x, y + S(3), _scale, color);
-        _canvas.Text(PixelFont.Mid, num, nx + NetNum - S(PixelFont.Mid.Width(num)), y, _scale, color);
-        _canvas.Text(PixelFont.Small, unit, nx + NetNum + S(2), y + S(PixelFont.Mid.Height - 7), _scale, color);
+        int nx = x + NetArrowW + S(3), h = PixelFont.Net.Height;
+        _canvas.Text(PixelFont.NetUnit, arrow, x, y + S((h - 4) / 2), _scale, color);
+        _canvas.Text(PixelFont.Net, num, nx + NetNum - S(PixelFont.Net.Width(num)), y, _scale, color);
+        _canvas.Text(PixelFont.NetUnit, unit, nx + NetNum + S(2), y + S(h - 1 - PixelFont.NetUnitBaseline), _scale, color);
     }
 
     int PctW => NumBox("100") + S(2) + UnitW("%");   // the charge part of the Battery item
