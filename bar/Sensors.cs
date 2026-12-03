@@ -31,6 +31,7 @@ sealed unsafe partial class Sensors {
     public string ModeApplied;   // mode tpfan reports as in force; null if none / tpfan not running
     public bool SmuError;
     public double CpuTotal = double.NaN;
+    public double ClockMHz = double.NaN, ClockMaxMHz = double.NaN;   // effective clock: all threads averaged, fastest thread
     public double[] CoreLoad = Array.Empty<double>();   // per physical core: the busier of its threads, 0..100
     public double DiskActive = double.NaN, DiskRead = double.NaN, DiskWrite = double.NaN;
     public double SendBps = double.NaN, RecvBps = double.NaN;
@@ -38,7 +39,7 @@ sealed unsafe partial class Sensors {
     public double RamPercent = double.NaN, RamUsed, RamTotal, CommitUsed, CommitLimit;
 
     readonly Pdh _pdh = new Pdh();
-    readonly IntPtr _power, _util, _idle, _read, _write;
+    readonly IntPtr _power, _util, _freq, _idle, _read, _write;
     readonly int[] _coreOf = Cpu.CoreOfLogical();   // logical processor -> physical core
     readonly int _cores;
     readonly Stopwatch _netClock = new Stopwatch();
@@ -49,6 +50,9 @@ sealed unsafe partial class Sensors {
         // "% Processor Utility" (counts boost, capped at 100). Disk: Task Manager's active time = 100 - idle.
         _power = _pdh.Add(@"\Energy Meter(RAPL_Package0_PKG)\Power");
         _util = _pdh.Add(@"\Processor Information(*)\% Processor Utility");
+        // Clock: "Actual Frequency". Task Manager's Processor Frequency x % Processor Performance has been stuck at the
+        // 2.00 GHz base clock since KB5132057 (build 26300.10075).
+        _freq = _pdh.Add(@"\Processor Information(*)\Actual Frequency");
         _idle = _pdh.Add(@"\PhysicalDisk(_Total)\% Idle Time");
         _read = _pdh.Add(@"\PhysicalDisk(_Total)\Disk Read Bytes/sec");
         _write = _pdh.Add(@"\PhysicalDisk(_Total)\Disk Write Bytes/sec");
@@ -59,6 +63,7 @@ sealed unsafe partial class Sensors {
         _pdh.Collect();
         CpuW = _pdh.Value(_power) / 1000;
         ReadCpuLoad();
+        ReadClock();
         DiskActive = Math.Clamp(100 - _pdh.Value(_idle), 0, 100);
         DiskRead = _pdh.Value(_read); DiskWrite = _pdh.Value(_write);
         ReadNet();
@@ -78,6 +83,14 @@ sealed unsafe partial class Sensors {
             cores[_coreOf[i]] = Math.Max(cores[_coreOf[i]], Math.Min(v, 100));
         }
         CoreLoad = all.Count == 0 ? Array.Empty<double>() : cores;
+    }
+
+    void ReadClock() {
+        var all = _pdh.Values(_freq);
+        ClockMHz = all.TryGetValue("_Total", out var t) && t > 0 ? t : double.NaN;
+        // per-thread instances are "group,index" ("0,5"); skip the "0,_Total" sum
+        var threads = all.Where(kv => kv.Key.Contains(',') && !kv.Key.EndsWith("_Total") && kv.Value > 0).Select(kv => kv.Value).ToList();
+        ClockMaxMHz = threads.Count > 0 ? threads.Max() : double.NaN;
     }
 
     void ReadNet() {

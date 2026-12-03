@@ -529,7 +529,10 @@ sealed unsafe class Bar {
                           + (_p.TopNet == null ? Rows(Array.Empty<Procs.Row>(), null, "n/a: tpfan's io.txt is missing or old") : Rows(_p.TopNet, r => $"▲{NetLong(r.Send)} ▼{NetLong(r.Recv)}")));
             case Kind.Ram: return $"Memory {Pct(_s.RamPercent)} in use\n{Gb(_s.RamUsed)} of {Gb(_s.RamTotal)} GB\nCommitted {Gb(_s.CommitUsed)} of {Gb(_s.CommitLimit)} GB"
                        + (!ProcsWanted ? "" : "\n\nTop processes (private memory)" + Rows(_p.TopRam, r => r.Value >= 1L << 30 ? Gb(r.Value) + " GB" : (r.Value / (1 << 20)).ToString("0", Inv) + " MB"));
-            case Kind.Power: return (double.IsNaN(_s.CpuW) ? "CPU power n/a" : $"CPU package power {_s.CpuW.ToString("0.0", Inv)} W") + "\n" + _s.Fan;
+            case Kind.Power: return (double.IsNaN(_s.CpuW) ? "CPU power n/a" : $"CPU package power {_s.CpuW.ToString("0.0", Inv)} W")
+                       + "\n" + (double.IsNaN(_s.ClockMHz) ? "Clock n/a"
+                                 : $"Clock {Ghz(_s.ClockMHz)} average" + (double.IsNaN(_s.ClockMaxMHz) ? "" : $", fastest thread {Ghz(_s.ClockMaxMHz)}"))
+                       + "\n" + _s.Fan;
             case Kind.Temp:
                 return (double.IsNaN(_s.Tctl) ? "CPU temperature n/a" : $"CPU temperature (Tctl) {_s.Tctl.ToString("0.0", Inv)} °C")
                        + "\n" + _s.Fan + (_s.FanPaused && _s.Rpm >= 0 ? $", last reading {_s.Rpm} rpm" : "")
@@ -583,6 +586,7 @@ sealed unsafe class Bar {
         return string.Concat(lines.Select(l => "\n" + l));
     }
 
+    static string Ghz(double mhz) => (mhz / 1000).ToString("0.00", Inv) + " GHz";
     static string Pct(double v) => double.IsNaN(v) ? "n/a" : v.ToString("0", Inv) + " %";
     static string Gb(double bytes) => (bytes / (1L << 30)).ToString("0.0", Inv);
     static string Bytes(double b) =>
