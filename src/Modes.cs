@@ -20,6 +20,7 @@ sealed class CpuMode {
     // Windows
     public string PowerMode { get; set; }         // "best-performance", "balanced", "best-efficiency" or null
     public int? MaxFreqMHz { get; set; }          // plugged-in frequency cap of the active plan, 0 = none, null = leave
+    public int? EnergySaverAt { get; set; }       // battery % where Windows' Energy Saver turns itself on, 0 = never, null = leave
     // Fan: replaces Up/Down of the config's top step
     public double? FanUp { get; set; }
     public double? FanDown { get; set; }
@@ -50,6 +51,7 @@ sealed class CpuMode {
         if (TctlTemp > 100) throw new System.IO.InvalidDataException($"mode {Name}: TctlTemp above 100 °C");
         if (Boost != null && Boost != "max-performance" && Boost != "power-saving") throw new System.IO.InvalidDataException($"mode {Name}: Boost must be max-performance or power-saving");
         if (PowerMode != null && WinPower.Overlay(PowerMode) == null) throw new System.IO.InvalidDataException($"mode {Name}: unknown PowerMode {PowerMode}");
+        if (EnergySaverAt is < 0 or > 100) throw new System.IO.InvalidDataException($"mode {Name}: EnergySaverAt is a battery %, 0 to 100");
         if ((FanUp == null) != (FanDown == null) || FanDown >= FanUp) throw new System.IO.InvalidDataException($"mode {Name}: FanUp and FanDown go together, Down below Up");
         FanBoost?.Validate(Name);
     }
@@ -87,15 +89,20 @@ sealed class FanBoost {
     }
 }
 
-/// Windows power settings a mode sets: the power mode (overlay) and the plugged-in maximum CPU frequency.
+/// Windows power settings a mode sets: the power mode (overlay), the plugged-in maximum CPU frequency and the battery
+/// level where Energy Saver turns itself on. Energy Saver's on-battery policy here is "Aggressive": it halves the CPU
+/// clock (1.9 GHz at 30 %, whatever the SMU limits) and dims the screen, so the faster modes switch it off.
 static class WinPower {
     [DllImport("powrprof.dll")] static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr scheme);
     [DllImport("powrprof.dll")] static extern uint PowerWriteACValueIndex(IntPtr root, ref Guid scheme, ref Guid sub, ref Guid setting, uint value);
+    [DllImport("powrprof.dll")] static extern uint PowerWriteDCValueIndex(IntPtr root, ref Guid scheme, ref Guid sub, ref Guid setting, uint value);
     [DllImport("powrprof.dll")] static extern uint PowerSetActiveScheme(IntPtr root, ref Guid scheme);
     [DllImport("powrprof.dll")] static extern uint PowerSetActiveOverlayScheme(Guid overlay);
     [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
     static Guid SubProcessor = new Guid("54533251-82be-4824-96c1-47b60b740d00");
     static Guid ProcFreqMax = new Guid("75b0ae3f-bce0-45a7-8c89-c9611c25e100");
+    static Guid SubEnergySaver = new Guid("de830923-a562-41af-a086-e3a2c6bad2da");
+    static Guid EsBattThreshold = new Guid("e69653ca-cf7f-4f05-aa73-cb833fa90ad4");
 
     public static Guid? Overlay(string mode) => mode switch {
         "best-performance" => new Guid("ded574b5-45a0-4f42-8737-46345c09c238"),
@@ -105,9 +112,13 @@ static class WinPower {
     };
 
     public static void Apply(CpuMode m) {
-        if (m.MaxFreqMHz is int mhz && PowerGetActiveScheme(IntPtr.Zero, out IntPtr p) == 0) {
+        if ((m.MaxFreqMHz != null || m.EnergySaverAt != null) && PowerGetActiveScheme(IntPtr.Zero, out IntPtr p) == 0) {
             var scheme = Marshal.PtrToStructure<Guid>(p); LocalFree(p);
-            Check(PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref SubProcessor, ref ProcFreqMax, (uint)mhz), "frequency cap");
+            if (m.MaxFreqMHz is int mhz)
+                Check(PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref SubProcessor, ref ProcFreqMax, (uint)mhz), "frequency cap");
+            // Lowering it below the charge also ends an Energy Saver that Windows turned on by itself.
+            if (m.EnergySaverAt is int pct)
+                Check(PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref SubEnergySaver, ref EsBattThreshold, (uint)pct), "energy saver level");
             Check(PowerSetActiveScheme(IntPtr.Zero, ref scheme), "activate plan");
         }
         if (m.PowerMode != null) Check(PowerSetActiveOverlayScheme(Overlay(m.PowerMode).Value), "power mode");

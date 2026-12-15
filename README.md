@@ -136,7 +136,11 @@ were measured are in the dotfiles repo, `workspaces/e14g5/cpu-tuning/README.md`.
   writes the MP1 registers itself with `read/write_smu_register`, under the `Global\Access_PCI` mutex.
 - They are sent at start, on a mode change, 2–3 s after wake, display-on and cable changes, and every
   `ReapplySec` (30 s): the firmware and Lenovo's thermal service reset them. That takes 13–27 ms.
-- The Windows power mode (overlay) and the active plan's `PROCFREQMAX` are set only on a mode change.
+- The Windows power mode (overlay), the active plan's `PROCFREQMAX` and its on-battery Energy Saver level
+  (`EnergySaverAt`, `ESBATTTHRESHOLD`) are set only on a mode change. Energy Saver's on-battery policy here is
+  Aggressive: at 30 % it halved the clock (1.9 GHz in Performance and Maximum, whatever the SMU limits) and dimmed
+  the screen, so Performance and Maximum set 0 (never) and Eco keeps Windows' 30 %. Lowering the level below the
+  charge also ends an Energy Saver that Windows turned on by itself; one turned on by hand stays on.
 - `status.txt` ends with ` mode=<name>` (and ` smu=error` if a message was refused; the log says which).
 
 Only for Cezanne / Barcelo (Ryzen 5000U / 7030U): other CPUs use other mailboxes and message ids. With no
