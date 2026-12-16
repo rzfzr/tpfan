@@ -75,9 +75,11 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 It builds into `publish\`, installs to `C:\Program Files\tpfan` as the auto-start service `tpfan` (depends on
-PawnIO, restarts on failure) and creates `C:\ProgramData\tpfan\config.json` if missing. Close other fan tools
-first (it stops TPFanControl if running). To update, rebuild (`dotnet publish src -c Release -o publish`) and
-run it again; an existing config is kept.
+PawnIO, restarts on failure) and copies the repo's `config.json` to `C:\ProgramData\tpfan\config.json`. Close other
+fan tools first (it stops TPFanControl if running). To update, run it again: it always rebuilds, and the repo's
+config replaces the live one (checked with `tpfan check` first, the old one kept as `config.json.bak` if it
+differs), except for the live `"Mode"`, which stays. Change the config in the repo, not only in `C:\ProgramData`,
+or the next install undoes it.
 
 Remove with `C:\Program Files\tpfan\uninstall.ps1` (elevated): the service goes away and the fan returns to
 BIOS auto.
