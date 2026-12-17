@@ -168,6 +168,34 @@ sealed class Canvas {
         }
     }
 
+    /// A flag in a w x h box at the given opacity (0..1), drawn from its design in flag units (u, v in 0..1):
+    /// colourAt returns the RGB at that point. Each pixel averages 4x4 samples, so diagonals and circles stay smooth.
+    public void Flag(int x, int y, int w, int h, double opacity, Func<double, double, int> colourAt) {
+        for (int j = 0; j < h; j++)
+            for (int i = 0; i < w; i++) {
+                int r = 0, g = 0, b = 0;
+                for (int sy = 0; sy < 4; sy++)
+                    for (int sx = 0; sx < 4; sx++) {
+                        int c = colourAt((i + (sx + 0.5) / 4) / w, (j + (sy + 0.5) / 4) / h);
+                        r += c >> 16 & 0xFF; g += c >> 8 & 0xFF; b += c & 0xFF;
+                    }
+                Blend(x + i, y + j, new Rgba(255, (r / 16 << 16) | (g / 16 << 8) | b / 16), opacity);
+            }
+    }
+
+    /// The flags by country code (NordVPN's host-name prefix); grey for one with no design.
+    public static Func<double, double, int> FlagOf(string code) => code switch {
+        // vertical tricolour: green, white, red
+        "it" => (u, v) => u < 1 / 3.0 ? 0x009246 : u < 2 / 3.0 ? 0xF1F2F1 : 0xCE2B37,
+        // green field, yellow rhombus, blue globe (the globe's band and stars don't survive at 14 px)
+        "br" => (u, v) => {
+            double dx = (u - 0.5) * 1.5, dy = v - 0.5;   // in flag heights, so the globe is round on a 3:2 box
+            if (dx * dx + dy * dy < 0.25 * 0.25) return 0x002776;
+            return Math.Abs(u - 0.5) / 0.43 + Math.Abs(v - 0.5) / 0.40 <= 1 ? 0xFFDF00 : 0x009C3B;
+        },
+        _ => (u, v) => 0x808080,
+    };
+
     /// A circle of diameter d at (x, y) filling clockwise from 12 o'clock; antialiased by 4x4 supersampling.
     public void Pie(double pct, int x, int y, int d, double ring, Rgba fill, Rgba ringColor) {
         double r = d / 2.0, cx = x + r, cy = y + r, sweep = double.IsNaN(pct) ? -1 : Math.Clamp(pct, 0, 100) / 100 * 2 * Math.PI;

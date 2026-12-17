@@ -211,6 +211,7 @@ Left to right:
 
 | Item | Shows | Source |
 |---|---|---|
+| NordVPN | an Italian and a Brazilian flag (only if NordVPN is installed). The country NordVPN is connected to is lit, the other dim; both lit when connected to any other country, both dim when disconnected. A clicked flag blinks until its connection or disconnection is done (without a click, the flag of the country the app is connecting to blinks, both for another country). **Click a flag: the fastest server in that country; click the only lit one: disconnect.** The tooltip names the server | the tunnel: a NordVPN adapter that is up (`GetIfTable2`, as for the network item); the server: the NordVPN app's log (`%LOCALAPPDATA%\NordVPN\logs\app-*.log`, its `VpnConnectionState change: Connected - Italy #454 (it454.nordvpn.com)` lines, tailed); a click runs `NordVPN.exe -c -g "Italy"` (or `-d`) |
 | Mode switch | one letter per mode in the config: **E P M**. The applied one is lit (Eco green, Performance white, Maximum red), the others dim; grey while a switch is pending. **Click a letter: that mode** | `mode=` in tpfan's `status.txt`; a click rewrites `"Mode"` in its config |
 | CPU | one green bar per physical core: the busier of its two threads | `\Processor Information(*)\% Processor Utility`, Task Manager's CPU figure |
 | Disk | orange pie: active time | `\PhysicalDisk(_Total)\% Idle Time` (active = 100 − idle, as in Task Manager) |

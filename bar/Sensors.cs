@@ -36,6 +36,7 @@ sealed unsafe partial class Sensors {
     public double DiskActive = double.NaN, DiskRead = double.NaN, DiskWrite = double.NaN;
     public double SendBps = double.NaN, RecvBps = double.NaN;
     public string NetNames = "";
+    public bool NordTunnel;   // a NordVPN tunnel adapter is up (for Vpn)
     public double RamPercent = double.NaN, RamUsed, RamTotal, CommitUsed, CommitLimit;
 
     readonly Pdh _pdh = new Pdh();
@@ -95,7 +96,7 @@ sealed unsafe partial class Sensors {
 
     void ReadNet() {
         // Physical adapters only (Wi-Fi, Ethernet): VPN tunnels (NordVPN, Tailscale) would count traffic twice.
-        if (!Net.Totals(out ulong inO, out ulong outO, out string names)) { SendBps = RecvBps = double.NaN; return; }
+        if (!Net.Totals(out ulong inO, out ulong outO, out string names, out NordTunnel)) { SendBps = RecvBps = double.NaN; return; }
         double dt = _netClock.Elapsed.TotalSeconds;
         if (_netClock.IsRunning && dt > 0.2 && inO >= _inOctets && outO >= _outOctets) {
             RecvBps = (inO - _inOctets) * 8 / dt;
@@ -308,20 +309,27 @@ static unsafe partial class Cpu {
 
 static unsafe partial class Net {
     // MIB_IF_ROW2, 1352 bytes on x64; offsets checked against Marshal.OffsetOf of the full struct.
-    const int RowSize = 1352, AliasOff = 28, FlagsOff = 1152, OperStatusOff = 1156, InOctetsOff = 1208, OutOctetsOff = 1280;
+    const int RowSize = 1352, AliasOff = 28, DescriptionOff = 542, FlagsOff = 1152, OperStatusOff = 1156, InOctetsOff = 1208, OutOctetsOff = 1280;
     [LibraryImport("iphlpapi.dll")] private static partial uint GetIfTable2(out IntPtr table);
     [LibraryImport("iphlpapi.dll")] private static partial void FreeMibTable(IntPtr table);
 
-    /// Byte totals over the hardware interfaces that are up, and their names.
-    public static bool Totals(out ulong inOctets, out ulong outOctets, out string names) {
-        inOctets = outOctets = 0; names = "";
+    /// Byte totals over the hardware interfaces that are up, and their names. nord: a NordVPN tunnel adapter is up
+    /// (NordLynx, "OpenVPN Data Channel Offload for NordVPN", TAP-NordVPN).
+    public static bool Totals(out ulong inOctets, out ulong outOctets, out string names, out bool nord) {
+        inOctets = outOctets = 0; names = ""; nord = false;
         if (IntPtr.Size != 8 || GetIfTable2(out IntPtr table) != 0) return false;
         try {
             int n = *(int*)table;
             var up = new List<string>();
             for (int i = 0; i < n; i++) {
                 byte* r = (byte*)table + 8 + i * RowSize;
-                if ((r[FlagsOff] & 1) == 0 || *(uint*)(r + OperStatusOff) != 1) continue;   // HardwareInterface, IfOperStatusUp
+                if (*(uint*)(r + OperStatusOff) != 1) continue;   // IfOperStatusUp
+                if ((r[FlagsOff] & 1) == 0) {                      // not a HardwareInterface
+                    // the name or the description: OpenVPN's is "OpenVPN Data Channel Offload", named "... for NordVPN"
+                    string d = new string((char*)(r + DescriptionOff)) + " " + new string((char*)(r + AliasOff));
+                    if (d.Contains("NordVPN", StringComparison.OrdinalIgnoreCase) || d.Contains("NordLynx", StringComparison.OrdinalIgnoreCase)) nord = true;
+                    continue;
+                }
                 inOctets += *(ulong*)(r + InOctetsOff); outOctets += *(ulong*)(r + OutOctetsOff);
                 string alias = new string((char*)(r + AliasOff));
                 if (!up.Contains(alias)) up.Add(alias);

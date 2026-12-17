@@ -19,16 +19,18 @@ sealed unsafe class Bar {
     const uint TimerLayout = 1, TimerData = 2, TimerProcs = 3;
     const uint WmChargeDone = 0x8001;   // WM_APP + 1: a charge-threshold call finished (posted from its pool thread)
 
-    // Temp = temperature + fan, Battery = charge + rate, Charge = the charge-limit toggle
-    enum Kind { Mode, Cpu, Disk, Net, Ram, Power, Temp, Battery, Charge }
+    // Vpn = one NordVPN country flag (Code), Temp = temperature + fan, Battery = charge + rate, Charge = the charge-limit toggle
+    enum Kind { Vpn, Mode, Cpu, Disk, Net, Ram, Power, Temp, Battery, Charge }
     /// Gap = space to the next item. Mode items are one per mode (a 3-way switch); Mode holds its name.
-    sealed class Item { public Kind Kind; public int X, W, Gap; public string Mode, Tip = ""; }
+    sealed class Item { public Kind Kind; public int X, W, Gap; public string Mode, Code, Tip = ""; }
     string _modeNames = "";   // the modes the switch was laid out for
     bool _timeShown;          // whether the Battery item was laid out with its time to full / empty
 
     readonly Sensors _s = new Sensors();
     readonly Procs _p = new Procs();   // top processes, sampled only while the mouse is over CPU, disk, RAM or network
     readonly Modes _modes = new Modes();
+    readonly Vpn _vpn = new Vpn();
+    bool _blink;   // flips every second: a flag that is connecting blinks
     readonly Charge _charge;
     readonly List<Item> _items = new List<Item>();
     IntPtr _host, _strip, _tip, _taskbar, _taskList;
@@ -237,7 +239,14 @@ sealed unsafe class Bar {
             (Kind.Charge, ChargeW),   // charge-limit toggle, coloured by the battery rate
         };
         _items.Clear();
-        int x = S(6);
+        int x = S(2);   // left margin: the strip already keeps a gap from the task buttons (Layout)
+        // NordVPN: one flag per country, when the app is installed.
+        if (Vpn.Installed)
+            for (int i = 0; i < Vpn.Countries.Length; i++) {
+                int gap = i == Vpn.Countries.Length - 1 ? S(10) : S(5);
+                _items.Add(new Item { Kind = Kind.Vpn, Code = Vpn.Countries[i].Code, X = x, W = FlagW, Gap = gap });
+                x += FlagW + gap;
+            }
         // The mode switch: one letter per mode in tpfan's config, close together.
         var names = _modes.All.Count > 0 ? _modes.All.Select(m => m.Name).ToList() : new List<string> { null };
         _modeNames = string.Join(",", names);
@@ -287,6 +296,8 @@ sealed unsafe class Bar {
         if (ProcsWanted) _p.Sample();
         _s.Read();
         _modes.Refresh();
+        _vpn.Refresh(_s.NordTunnel);
+        _blink = !_blink;
         _charge.Refresh(_s.Ac);   // once a minute and after a plug or unplug (it goes through the EC)
         _light = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is int v && v == 1;
         if (_strip == IntPtr.Zero) return;
@@ -311,6 +322,11 @@ sealed unsafe class Bar {
         foreach (var it in _items) {
             int x = it.X;
             switch (it.Kind) {
+                case Kind.Vpn: {
+                    // lit: connected there (both: connected elsewhere); blinking: connecting or disconnecting; dim: not connected
+                    c.Flag(x, BigY, FlagW, S(PixelFont.Big.Height), _vpn.Lit(it.Code) || (_vpn.Blinks(it.Code) && _blink) ? 1 : 0.35, Canvas.FlagOf(it.Code));
+                    break;
+                }
                 case Kind.Mode: {
                     // lit: the mode tpfan has applied; grey: the one asked for, still being applied; dim: the others
                     string applied = _s.ModeApplied, requested = _modes.Requested;
@@ -364,6 +380,7 @@ sealed unsafe class Bar {
         Present();
     }
 
+    int FlagW => S(21);   // 3:2, as tall as the digits
     int ChargeW => S(13);   // a 9-wide battery, with the limit line 2 wider on each side
 
     /// The charge limit: a small upright battery, its colour the battery rate (see RateColor). Its shape is the
@@ -464,7 +481,9 @@ sealed unsafe class Bar {
 
     void Click(int i) {
         if (i < 0) return;
-        if (_items[i].Kind == Kind.Mode) {
+        if (_items[i].Kind == Kind.Vpn) {
+            _vpn.Click(_items[i].Code); Tooltips(); Draw();
+        } else if (_items[i].Kind == Kind.Mode) {
             _modes.Refresh();
             string mode = _items[i].Mode;
             if (mode != null && mode != _modes.Requested && _modes.Request(mode)) { Tooltips(); Draw(); }
@@ -518,6 +537,7 @@ sealed unsafe class Bar {
 
     string TipFor(Item item) {
         switch (item.Kind) {
+            case Kind.Vpn: return VpnTip(item.Code);
             case Kind.Mode: {
                 if (item.Mode == null) return "No CPU modes in tpfan's config";
                 string applied = _s.ModeApplied, requested = _modes.Requested;
@@ -560,6 +580,20 @@ sealed unsafe class Bar {
             };
         }
         return "";
+    }
+
+    /// The flag's tooltip: what NordVPN is doing (with the server's name), then what a click does.
+    string VpnTip(string code) {
+        string name = Vpn.NameOf(code), server = _vpn.Server.Length > 0 ? _vpn.Server : "a server the log doesn't name";
+        string click = $"\nClick: the fastest server in {name}";
+        if (_vpn.Pending == code)
+            return _vpn.Disconnecting ? "NordVPN: disconnecting…"
+                 : $"NordVPN: connecting to {(_vpn.Code == code && _vpn.Server.Length > 0 ? _vpn.Server : "the fastest server in " + name)}…";
+        if (_vpn.Pending != null && _vpn.Disconnecting) return "NordVPN: disconnecting…" + click;
+        if (_vpn.Connecting) return $"NordVPN: connecting{(_vpn.Server.Length > 0 ? " to " + _vpn.Server : "")}…" + click;
+        if (_vpn.Connected == code) return $"NordVPN: connected to {server}\nClick: disconnect";
+        if (_vpn.Connected != null) return $"NordVPN: connected to {server}" + click;
+        return "NordVPN: not connected" + click;
     }
 
     /// The rate line that heads the charge-limit tooltip (the icon's colour), with its newline; "" with no battery.
