@@ -154,6 +154,56 @@ Only for Cezanne / Barcelo (Ryzen 5000U / 7030U): other CPUs use other mailboxes
 | `tpfan smu-raw` | the PM table's limit section, raw, for comparing two tools |
 | `tpfan smu-set <hex id> <value>` | send one MP1 message, then print the limits |
 
+### Stuck at 2.0 GHz: boost disabled in the CPU (open, 2026-12-16)
+
+On 2026-12-16 the CPU stayed at exactly 2.0 GHz (its base clock, P0) and 5–15 W under full load, in Maximum and
+Performance, plugged in. It was real: the `Actual Frequency` counter, package power and a timed instruction loop
+all agreed, so this was not Task Manager's 2.00 GHz display bug.
+
+**Cause found:** bit 25 of HWCR (MSR `C0010015`), **CpbDis** (core performance boost disable), was set on every
+logical CPU: HWCR `0x18B000111` (stuck) against `0x189000111` (normal). P0 is 2.0 GHz, so with boost off the clock
+can't go above it, whatever the SMU limits. These were ruled out while it was stuck:
+
+- SMU limits: the PM table showed none binding. Package ~10 W of 35–48 W, 62 °C of 99, currents far below
+  their limits. Every per-limit frequency ceiling (STAPM, PPT, TDC, thermal, HTFMAX, PROCHOT) read 4.55 GHz,
+  and the PROCHOT flag was 0. Per core, CORE_CPPC_MAX was 3.3–3.85 GHz and CORE_CPPC_MIN was 2.0, and every core
+  sat on the minimum (offsets: ryzen_monitor's `pm_table_0x400005`).
+- Windows: no performance-limit flags, PROCFREQMAX 0, boost mode Aggressive. Switching the overlay to Balanced
+  and back, or setting the boost mode to Disabled and back to Aggressive, didn't clear the bit.
+- Charger: Lenovo's log (`Lenovo-Power-BaseModule/Operational`, event 105) shows the same 90 W USB-C charger
+  at 12:34, when the CPU ran at 99 °C, as at 14:09, when it was stuck. The Vantage DLL reports it as 65 W.
+  Unplugging and replugging didn't help.
+
+**Fix: hibernate and resume** (a reboot should work too). The firmware re-initialises the cores and the bit came
+back 0. Modern standby doesn't clear it: four sleeps on battery happened while it was presumably stuck.
+
+**Trigger: not found.** It happened sometime between 12:35 (working, plugged in, Maximum) and 14:09 (stuck). In
+between: unplugged at 12:59, Eco from 13:07 on battery, four modern-standby sleeps (13:10, 13:19, 13:31, 13:38),
+plugged in at 14:08 (the ACPI EC timed out at 14:09), then Maximum. Tested afterwards with the bit clear, and none
+of these set it:
+
+- SMU power saving (`smu-set 12 0`, Eco's `Boost`), accepted (0x01), then max performance (`smu-set 11 0`).
+- PROCFREQMAX 1900 plugged in, below P0: the clock went to 2.0 GHz through the P-state request (P1), with
+  CpbDis still 0; removing the cap restored boost.
+- Unplugged, Eco twice for about a minute (clock 1.88 GHz from best-efficiency's 1900 MHz battery cap),
+  back to Performance, plugged in.
+
+Not tested yet: sleep on battery in Eco (lid closed for a minute or two, then Performance), and firmware
+events around the EC timeouts. The ACPI EC timeout (System log, ACPI event 13) shows up at most plug changes and
+resumes, with no harm so far.
+
+**Tools for next time** (outside this repo, in `%LOCALAPPDATA%\cpb-watch\`):
+
+- `tpbin\tpfan.exe` is a build of `src` with two extra commands. `msr <hex>...` reads MSRs on every logical CPU
+  through PawnIO's AMDFamily17 module: HWCR and the P-state MSRs (`C0010063`, `C0010064`, `C0010293`) are
+  allowed, the CPPC MSRs (`C00102B0`–`B3`) and `C0010061` are refused (0x80070005), and the module has no write.
+  `smu-raw` dumps the whole PM table. Neither command is in the repo.
+- `watch.ps1` (run elevated) logs CpbDis, HWCR, P-state, clock, package power, AC and tpfan's mode every 5 s to
+  `cpb.log`, and marks each change of CpbDis. It was left running on 2026-12-16.
+
+A permanent detector would fit in tpfan. It already opens AMDFamily17 for Tctl, so it could read HWCR at each
+reapply, log when CpbDis changes and add something like ` boost=off` to `status.txt` for the bar.
+
 ## Taskbar readout (tpfan-bar)
 
 [`bar/`](bar) draws one strip on the taskbar, just left of the tray, replacing HWiNFO's tray icons and XMeters.
