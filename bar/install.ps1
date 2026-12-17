@@ -8,7 +8,10 @@ $ErrorActionPreference = 'Stop'
 $dest = "$env:LOCALAPPDATA\Programs\tpfan-bar"
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
-# Exit asks the bar to give the task buttons their width back; a killed bar leaves that to Explorer's next layout.
+# Closing the bar's window lets it give the task buttons their width back (a killed bar leaves them narrowed until
+# Explorer's next layout, or until the next bar widens them); kill only what is still running after that.
+if (Get-Process tpfan-bar -ErrorAction SilentlyContinue) { taskkill /im tpfan-bar.exe | Out-Null }
+for ($i = 0; $i -lt 20 -and (Get-Process tpfan-bar -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
 Get-Process tpfan-bar, tpfan-tray -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 500
 Remove-ItemProperty $run -Name tpfan-tray -ErrorAction SilentlyContinue

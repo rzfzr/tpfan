@@ -177,8 +177,10 @@ sealed unsafe class Bar {
         IntPtr task = rebar == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(rebar, IntPtr.Zero, "MSTaskSwWClass", null);
         if (task == IntPtr.Zero || !GetWindowRect(task, out var ts) || limit <= ts.Left) return;
         if (ts.Right < limit) {
-            // the strip got narrower (the battery time went away): give back what we took, up to Explorer's own edge
-            if (!_shrunk || task != _taskList) return;
+            // the strip got narrower (the battery time went away): give back what we took, up to Explorer's own edge.
+            // If this run didn't take it (an earlier bar was killed, or the strip was recreated), Explorer's edge is
+            // unknown: then up to the next band in the rebar, or the rebar's end if there is none.
+            if (!_shrunk || task != _taskList) _taskRight = FreeEdge(rebar, task, ts.Right);
             limit = Math.Min(limit, _taskRight);
             if (ts.Right >= limit) return;
         } else if (ts.Right == limit) return;
@@ -187,6 +189,15 @@ sealed unsafe class Bar {
         ScreenToClient(rebar, ref q);
         MoveWindow(task, q.X, q.Y, limit - ts.Left, ts.Height, true);
         _taskList = task; _shrunk = true;
+    }
+
+    /// Where the task buttons could end: the left edge of the first other visible band in the rebar to their right,
+    /// or the rebar's right edge.
+    static int FreeEdge(IntPtr rebar, IntPtr task, int from) {
+        int edge = GetWindowRect(rebar, out var rb) ? rb.Right : from;
+        for (IntPtr h = FindWindowEx(rebar, IntPtr.Zero, null, null); h != IntPtr.Zero; h = FindWindowEx(rebar, h, null, null))
+            if (h != task && IsWindowVisible(h) && GetWindowRect(h, out var r) && r.Left >= from && r.Left < edge) edge = r.Left;
+        return edge;
     }
 
     /// On exit: give the task buttons their full width back (Explorer would also do it at its next layout).

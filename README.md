@@ -251,7 +251,9 @@ How it sits on the taskbar:
   apps, auto-hide) and never floats over other windows. It is a separate process: if it stops, the taskbar is
   unaffected (unlike XMeters' deskband, which runs inside Explorer).
 - On the classic taskbar (StartAllBack, as here) it narrows the task buttons (`MSTaskSwWClass`) by its own width,
-  so nothing is underneath it; Exit gives the width back. Every 250 ms it checks its place and the task buttons'
+  so nothing is underneath it; Exit gives the width back. When the strip narrows it gives back what it took, and
+  a new bar also widens task buttons left narrower by a killed one (up to the next band or the rebar's end), so no
+  gap opens between them; `install.ps1` closes the running bar (not a kill) so it restores them first. Every 250 ms it checks its place and the task buttons'
   width, so after a tray change it may be misplaced for up to a quarter second.
 - A hidden top-level window recreates it when Explorer restarts (`TaskbarCreated`). Errors go to
   `%TEMP%\tpfan-bar.log`.
